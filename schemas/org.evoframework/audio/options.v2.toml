@@ -1,0 +1,545 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Just a Nerd
+
+# Schema for the `audio.options` shelf at shape version 2.
+#
+# Shape 2 extends shape 1 with three operator-facing volume-
+# safety + perception controls plus the operator-facing
+# bit-perfect (exclusive) device mode + the MPD-policy
+# perception controls (crossfade + gapless):
+#
+# * `options.set_startup_volume` — initial volume the playback
+#   warden restores on plugin load / steward restart, protecting
+#   ears + speakers from loud-on-boot incidents.
+# * `options.set_max_volume` — operator-imposed ceiling above
+#   which the playback warden refuses to go. Sensible default
+#   for the audiophile-grade reference (100; no cap), but
+#   operators with sensitive speakers or shared living
+#   arrangements set a lower number.
+# * `options.set_volume_curve` — perceived-loudness mapping
+#   (`linear` / `log` / `natural`) the playback warden applies
+#   between the operator's slider and the actual gain.
+# * `options.set_exclusive_mode` — bit-perfect (hog-mode)
+#   toggle. When `true`, the delivery plugin renders the
+#   `pcm.evo` chain with NO automatic format conversion node
+#   (no `plug`) and pins directly to the card terminus, so the
+#   source format reaches the DAC byte-identical.
+# * `options.set_crossfade_seconds` + `options.set_gapless` —
+#   MPD-policy perception controls. Crossfade selects a
+#   between-track fade duration (0 = off, 1..=30 seconds);
+#   gapless enables single-mode playback so consecutive tracks
+#   on the queue play without a silent gap. Same class as
+#   `volume_normalization`: persisted in settings, fanned via
+#   subject, applied by the playback warden at the MPD protocol
+#   layer.
+#
+# All shape-1 verbs remain present; consumers querying for
+# shape >= 1 keep working. The persisted state file gains the
+# new fields with safe defaults; absence of the fields in an
+# existing state file is treated as the default values
+# (no migration step required).
+#
+# Options plugins host operator-facing audiophile-grade
+# settings for the reference audio chain: resampling
+# preference, mixer type, DSD-over-PCM enablement, output
+# device selection, volume normalisation. The plugin
+# publishes the `audio.options.settings` subject as the
+# operational source of truth; subscribed plugins
+# (`audio.delivery` plugins, `audio.playback` wardens)
+# observe the subject and reconfigure in place on operator
+# gestures, avoiding admission churn.
+#
+# Plugins on this shelf are reactive respondents: they own
+# no audio data plane, they own the settings projection.
+# Settings persist under the plugin's state directory
+# (`/var/lib/evo/<plugin-name>/state.toml`); the framework
+# guarantees per-plugin filesystem isolation. On restart the
+# plugin rehydrates from this file; absence is treated as
+# the documented defaults.
+#
+# Reference plugin: `org.evoframework.playback.options` in
+# evo-device-audio.
+
+schema_version = 1
+rack = "audio"
+shelf = "options"
+shape = 2
+
+description = """
+Operator-facing audiophile settings projection for the
+reference audio chain. Publishes the audio.options.settings
+subject; subscribed plugins (delivery, playback warden)
+react in place on operator gestures. Reactive-only shape;
+no audio data plane.
+"""
+
+# Request types the framework dispatches against this
+# shelf. The read verb returns the current settings; each
+# write verb validates + persists + updates the subject;
+# the framework's subject substrate fans the change out to
+# every subscriber.
+[[requests]]
+request_type = "options.get_settings"
+description = """
+Return the current settings projection: resampling /
+mixer_type / mixer_device / mixer_control / dop /
+output_device / volume_normalization / startup_volume_percent /
+max_volume_percent / volume_curve / exclusive_mode /
+crossfade_seconds / gapless. Operator-facing read verb;
+idempotent.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_resampling"
+description = """
+Set the resampling preference (target sample rate, enable
+flag). Validates the requested rate against the host's
+hardware-supported set (sourced from audio.delivery's
+probe_hardware response); persists; updates the subject.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_mixer_type"
+description = """
+Set the mixer type (`hardware` / `software` / `none`).
+Affects the delivery plugin's pcm chain reconstruction:
+hardware binds the active card's mixer; software inserts
+the platform's software-volume node; none refuses volume
+control.
+
+Mixer-type writes drive an ORCHESTRATED transition (state
+machine + lock; the plugin owns transition ordering across
+delivery + playback subordinates). The mixer-transition
+invariants contract pins the protocol: see acceptance
+criteria `mixer-transition-loudness-continuity`,
+`mixer-transition-no-blast-risk`,
+`mixer-transition-single-authority`,
+`mixer-transition-deterministic-carry-over`,
+`mixer-transition-rollback-safe`, and
+`mixer-transition-operator-truth`. The verb returns success
+only after the full state machine lands or rolls back to the
+prior valid state; concurrent mixer / route / device-bind
+gestures are serialised via a per-plugin transition lock.
+The four lifecycle happenings
+`audio.mixer_transition.{started,applied,rolled_back,failed}`
+make the protocol observable; downstream consumers (UI
+affordances, audit tooling) bind against them.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_mixer_device"
+description = """
+Set the ALSA mixer-device coordinate for hardware-mixer mode
+(typical shape: `hw:<card>` matching the card name in
+`/etc/asound.conf`). Required-when-`mixer_type = hardware`;
+optional otherwise. The setter validates the device exists
+on the host (sourced from `audio.delivery.list_cards`)
+before persisting. Without this coordinate populated,
+hardware-mixer mode cannot resolve a target and the playback
+warden must refuse or degrade.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_mixer_control"
+description = """
+Set the ALSA mixer-control name (e.g. `Master`, `PCM`,
+DAC-specific control names visible via `amixer scontrols`).
+Required-when-`mixer_type = hardware`; optional otherwise.
+Paired with `mixer_device`: together they form the
+coordinate the playback warden uses to bind hardware volume
+control. The setter validates the control exists on the
+named device via `amixer -c <device> scontrols` before
+persisting.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_dop"
+description = """
+Enable / disable DoP (DSD over PCM) packing for
+DSD-capable DACs. Validates the host's DAC declares
+`dsd_capable = true` (sourced from audio.delivery's
+probe_hardware response); persists; updates the subject.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_output_device"
+description = """
+Set the bound output device (ALSA card / hw: descriptor,
+platform equivalent). Validates the device exists on the
+host (sourced from audio.delivery's list_cards response);
+persists; updates the subject. Subscribers react: the
+delivery plugin rewires the modular pcm chain to point at
+the new device.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_volume_normalization"
+description = """
+Set the volume normalisation policy (`disabled` /
+`track` / `album` / `loudness_lufs`). Persists; updates
+the subject. Playback wardens (e.g. playback.mpd)
+re-evaluate per-track on the next play.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_startup_volume"
+description = """
+Set the operator-facing startup-volume floor (0..=100). The
+playback warden restores this value on plugin load + steward
+restart. The setter MUST refuse values above 100 and above
+the current `max_volume_percent` ceiling (the relationship
+`startup <= max` is an invariant; the operator raises max
+first if they want a higher startup).
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_max_volume"
+description = """
+Set the operator-imposed maximum-volume ceiling (0..=100).
+The playback warden refuses any volume gesture above this
+value, surfacing a structured refusal to the operator.
+When the new ceiling is below the current
+`startup_volume_percent`, the plugin clamps startup to the
+new ceiling so the `startup <= max` invariant is
+maintained (the clamp emits a second
+`audio.options.changed` happening so subject-stream
+consumers see both fields' new values).
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_volume_curve"
+description = """
+Set the perceived-loudness mapping curve. Domain:
+{`linear`, `log`, `natural`}. The playback warden applies
+this mapping between the operator's volume slider position
+and the actual gain (hardware mixer dB or software gain
+factor, depending on `mixer_type`).
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_exclusive_mode"
+description = """
+Toggle bit-perfect (hog) device mode. When `true`, the
+delivery plugin re-renders the `pcm.evo` chain to point
+directly at the card's `hw:` terminus with NO front-end
+`plug` node, so the source's bytes reach the DAC without
+automatic format conversion — the bit-perfect path. When
+`false`, the chain reverts to the `plug`-fronted path that
+bridges format mismatches via the kernel's automatic
+conversion (operator-friendly default; the chain accepts
+any format the kernel can resample). Persists; updates the
+subject; the delivery plugin subscriber re-renders the
+asound.conf drop-in within the subject-update window. The
+delivery-shelf contract (acceptance row
+`exclusive-mode-delivery-shelf-contract`) pins the
+plugin's obligation to honour the operator's choice or
+signal the gap explicitly; the setter itself accepts the
+gesture without static-capability gating, because the
+plugin's static-manifest `bit_perfect_capable` flag is an
+"always" guarantee whereas this setting is an
+operator-toggleable runtime branch.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_crossfade_seconds"
+description = """
+Set the between-track crossfade duration in seconds.
+Domain: 0..=30 unsigned. 0 disables crossfade (the
+audiophile default — no in-chain fade between tracks).
+Non-zero values request MPD's protocol-level crossfade for
+the named seconds count. The setter refuses values above
+30 with a structured Permanent error (operator can lift
+the ceiling by amending this schema, but the limit catches
+slider-typo + UI-bug excursions). Persists; updates the
+subject; the playback warden applies the new crossfade via
+MPD's `crossfade <seconds>` protocol verb on the next
+subject-update window.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_gapless"
+description = """
+Enable / disable gapless playback. When `true`, the
+playback warden engages MPD's single-mode-off + zero-pause
+queue traversal, so consecutive tracks on the queue play
+without a silent gap between them (essential for live
+albums, classical works, electronic mixes, anything
+authored with continuity between tracks). When `false`,
+the warden falls through to MPD's default single-track
+behaviour (a brief gap between adjacent tracks). Persists;
+updates the subject; the playback warden re-applies the
+mode at the MPD protocol layer on the next subject-update
+window.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_eq_engaged"
+description = """
+Toggle the parametric-EQ processing on/off without changing
+the composition mode. When `true`, the composition plugin
+applies the operator-configured 10-band EQ to the PCM byte
+stream; when `false`, the bytes pump through unchanged. The
+operator uses this to A/B the EQ effect (engage / disengage)
+without leaving the EQ composition mode (the topology stays
+put). Persists; updates the subject; composition.alsa
+re-renders its byte-flow path on the next subject-update
+window.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.set_eq_band"
+description = """
+Configure one band of the 10-band parametric EQ. Payload
+shape: `{ v: 1, index: u32 (0..=9), freq_hz: u32 (20..=20000),
+gain_db: f32 (-15.0..=15.0), q: f32 (0.1..=30.0) }`. The
+setter refuses any out-of-range value with a structured
+Permanent error naming the offending field + accepted range.
+Persists; updates the subject; the composition plugin
+recomputes the band's biquad coefficients from (freq_hz,
+gain_db, Q, sample_rate) using the RBJ Audio EQ Cookbook
+peaking-EQ formulas and applies the cascaded filters on the
+next byte-pump cycle.
+
+The band index addresses one of the 10 bands; the operator
+configures them independently. Defaults are flat (all bands
+at 1 kHz / 0 dB / Q=1.0) so an operator engaging EQ without
+configuring bands hears no change — the audiophile-grade
+"do no harm" default.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.list_eq_presets"
+description = """
+Return the named EQ preset library. Empty array on a fresh
+device; library order is insertion order (save appends; recall
+does not rearrange). Each entry carries the preset name + the
+same 10-band shape as `eq_bands`. Operator UI renders the
+recall selector from this and uses it as the export source.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.save_eq_preset"
+description = """
+Save a named EQ preset (create or overwrite by name). Payload
+shape: `{ v: 1, name: String (1..=64 bytes), bands: [EqBand;
+10] }` where each EqBand matches the schema-pinned domain
+(freq_hz 20..=20000, gain_db -15.0..=15.0, q 0.1..=30.0). The
+setter refuses with a structured Permanent error naming the
+offending field when: name is empty, name exceeds 64 bytes,
+bands.len() != 10, any band field out-of-range, or the library
+cap (32 entries) is reached on a create. Persists; updates the
+subject (emits `audio.options.changed` with field
+`"eq_presets"`).
+
+Takes the bands explicitly (not "snapshot the active config")
+so the one verb serves both "save current as" (UI passes the
+live bands) and "import" (UI passes bands from a file). The
+preset does NOT carry `eq_engaged` — engagement is session
+state, not part of a saved curve.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.recall_eq_preset"
+description = """
+Apply a named preset's 10 bands to the active `eq_bands`
+atomically. Payload shape: `{ v: 1, name: String }`. Refuses
+with a structured Permanent error naming the offending preset
+when the name is not in the library. Persists; emits a SINGLE
+`audio.options.changed` happening with field `"eq_bands"` —
+not 10 — so subject-stream consumers observe one recall
+gesture, not ten band updates. `eq_engaged` is unchanged (the
+operator-facing A/B flag is session state).
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.delete_eq_preset"
+description = """
+Remove a named preset from the library. Payload shape:
+`{ v: 1, name: String }`. Refuses with a structured Permanent
+error naming the offending preset when the name is not in the
+library. Persists; updates the subject (emits
+`audio.options.changed` with field `"eq_presets"`).
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.restore_last_known_good"
+description = """
+Restore the most-recently-known-working settings snapshot
+(the framework's LKG mechanism for operator-recoverable
+misconfiguration). Persists the LKG; updates the subject;
+all subscribers reconfigure.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+[[requests]]
+request_type = "options.reset_to_defaults"
+description = """
+Reset the settings to the documented defaults
+(`resampling = off`, `mixer_type = software`,
+`dop = false`, `output_device = first listed by
+delivery`, `volume_normalization = disabled`,
+`startup_volume_percent = 30`,
+`max_volume_percent = 100`,
+`volume_curve = linear`,
+`exclusive_mode = false`,
+`crossfade_seconds = 0`,
+`gapless = true`). Persists; updates the subject;
+subscribers reconfigure. Gapless defaults to `true`
+because the audiophile-grade reference treats gap-free
+playback as the canonical behaviour, not an opt-in extra;
+operators with album-as-track-list preferences flip it
+off.
+"""
+payload_in = "tbd-review"
+payload_out = "tbd-review"
+
+# Acceptance criteria a plugin claiming to satisfy this
+# shape MUST meet.
+[[acceptance]]
+name = "options-publishes-settings-subject"
+detail = "Plugin publishes the `audio.options.settings` subject at load time, populated with the rehydrated state (or defaults if no persisted state exists). The subject's schema declares the typed field set listed above; subscribers consume via `subscribe_subjects = true`."
+
+[[acceptance]]
+name = "options-persists-on-write"
+detail = "Each `set_*` verb persists the updated state to the plugin's state directory before returning success. A plugin crash between persist and subject update is acceptable; a plugin returning success without persisting is a contract violation."
+
+[[acceptance]]
+name = "options-rehydrates-on-restart"
+detail = "On load, the plugin reads its persisted state and republishes the subject with the loaded values. Absence of persisted state is treated as defaults; partial / corrupt files trigger the LKG fallback if available, defaults otherwise. The plugin MUST NOT panic on file-system errors."
+
+[[acceptance]]
+name = "options-validates-against-hardware"
+detail = "Write verbs that touch hardware-bound state (set_resampling, set_output_device, set_dop) MUST validate the requested value against the audio.delivery shelf's probe responses before accepting. Refusal carries a structured contract error naming the offending field and the validated alternatives."
+
+[[acceptance]]
+name = "options-reactive-only-lifecycle"
+detail = "Plugin's manifest declares `lifecycle.mode = \"reactive-only\"`. Operator TOML edits do NOT trigger admission churn; the actuation path is the subject substrate. The plugin MUST NOT require a teardown + re-admit cycle to apply settings changes."
+
+[[acceptance]]
+name = "volume-safety-invariant-startup-le-max"
+detail = "set_startup_volume MUST refuse a value above max_volume_percent. set_max_volume MUST clamp startup_volume_percent down to the new ceiling when the ceiling is lowered below the current startup. The relationship `startup_volume_percent <= max_volume_percent` is invariant across all setter invocations."
+
+[[acceptance]]
+name = "volume-percent-domain-zero-to-hundred"
+detail = "set_startup_volume + set_max_volume MUST refuse values outside 0..=100 with a structured Permanent error. set_volume_curve MUST refuse values outside {linear, log, natural} with a structured Permanent error."
+
+[[acceptance]]
+name = "mixer-transition-loudness-continuity"
+detail = "Switching mixer mode at a constant operator-volume position MUST NOT cause an abrupt jump or drop at the effective output. The orchestrator carries the prior authority's level forward to the new authority via an explicit, reproducible mapping; the new authority is set BEFORE the unmute step. Tolerance values are per-device-profile and hardware-calibrated."
+
+[[acceptance]]
+name = "mixer-transition-no-blast-risk"
+detail = "No transition step may momentarily unmute or open the chain at full scale unintentionally. The orchestrator's command sequence is: pre-mute -> read carried level -> set new authority to carried level -> switch fragment -> restart playback chain -> verify effective level -> unmute. The unmute step is reachable ONLY after a successful set-and-verify; on any earlier failure, the chain remains muted and the rollback path runs."
+
+[[acceptance]]
+name = "mixer-transition-single-authority"
+detail = "At every point in time EXACTLY ONE volume authority is effective: MPD software, ALSA hardware, or none. The orchestrator's state machine enforces no overlap window between authorities — the new authority is established only after the prior is normalised to unity / pass-through (S/W -> H/W) or after the prior is read out and reduced (H/W -> S/W). Concurrent mixer / route / device-bind gestures are serialised via the per-plugin transition lock; the second gesture waits for the first to complete or rollback."
+
+[[acceptance]]
+name = "mixer-transition-deterministic-carry-over"
+detail = "The carried volume value used to seed the new authority MUST be explicit and reproducible. The orchestrator reads the prior authority's effective level via a deterministic source (hardware: amixer cget against the configured device + control; software: MPD's mixer state), applies the operator's volume curve, and writes the resulting value verbatim to the new authority. The carry-over path is captured in the audit log; re-running the same transition with the same inputs produces the same output level."
+
+[[acceptance]]
+name = "mixer-transition-rollback-safe"
+detail = "If any step fails (carried-level read, pre-mute, set new authority, fragment switch, restart, verify, unmute), the orchestrator MUST revert the chain to the prior valid state: prior fragment restored, prior authority's level restored, mute released. The rollback is observable via the `audio.mixer_transition.rolled_back` happening with the operator-readable reason + the phase the failure occurred at. A rollback that itself fails escalates to `audio.mixer_transition.failed` with the chain left in mute as the safe terminal state."
+
+[[acceptance]]
+name = "mixer-transition-operator-truth"
+detail = "After the transition lands, the UI's volume reflects the EFFECTIVE output path (the new authority's value), not the operator's pre-transition slider position. The orchestrator's `audio.mixer_transition.applied` happening's payload includes the post-transition effective level so subscribers can update their cached display without re-querying."
+
+[[acceptance]]
+name = "mixer-transition-lifecycle-happenings"
+detail = "Every transition fires the lifecycle happenings in the operator-observable order: `audio.mixer_transition.started` on lock acquisition + state-machine entry; `audio.mixer_transition.applied` on successful completion of all eight steps; `audio.mixer_transition.rolled_back` on failure of any step that successfully reverts to the prior valid state; `audio.mixer_transition.failed` on failure that cannot be reverted (terminal state, chain left muted). The four happenings are MUTUALLY EXCLUSIVE per transition: `applied` xor `rolled_back` xor `failed` — never two of them for the same `started` happening."
+
+[[acceptance]]
+name = "mixer-transition-hardware-mode-requires-device-and-control"
+detail = "Setting `mixer_type = hardware` without populating `mixer_device` + `mixer_control` MUST refuse with a structured Permanent error naming both required fields. Degrade-to-software fallback IS permitted only when the operator explicitly requested it via a separate gesture; silent automatic degrade on a missing coordinate is a contract violation (operator picked hardware for a reason; the safe response is to surface the gap, not paper over it)."
+
+[[acceptance]]
+name = "mixer-transition-envelope-coordination"
+detail = "The orchestrator coordinates the safety envelope's mute / unmute steps with the playback warden via two paired subjects. (1) `evo.audio.mixer_transition:envelope_requested` — orchestrator-published. State: `{ generation: u64, requested_state: \"muted\" | \"unmuted\", requested_at_ms: u64 }`. Each transition's pre-mute step bumps the generation and publishes `requested_state = muted`; the unmute step bumps again and publishes `requested_state = unmuted`. (2) `evo.audio.mixer_transition:envelope_observed` — playback-warden-published acknowledgement. State: `{ generation: u64, observed_state: \"muted\" | \"unmuted\", observed_at_ms: u64 }`. The warden subscribes to envelope_requested, mutes / unmutes its playback chain in response (e.g. MPD pause / resume), and publishes envelope_observed with the matching generation when the chain has actually transitioned. The orchestrator subscribes to envelope_observed and advances to the next state-machine step ONLY when it observes a matching `(generation, requested_state)` pair within a bounded timeout. Timeout → rollback chain. The generation field disambiguates concurrent transitions (which the per-plugin transition lock already prevents but the protocol carries belt-and-suspenders defence)."
+
+[[acceptance]]
+name = "mixer-transition-lifecycle-emitter-is-orchestrator"
+detail = "The four `audio.mixer_transition.*` lifecycle happenings (started / applied / rolled_back / failed) are emitted by the orchestrator (the playback.options-shape plugin) ONLY. Subordinate plugins (audio.delivery, audio.playback) MUST NOT emit these happenings themselves; downstream observers (UI affordances, audit tooling) subscribe to the orchestrator-emitted stream as the single canonical source of mixer-transition lifecycle state. Subordinates communicate their step-completion via the envelope_observed subject (above), not via lifecycle happenings."
+
+[[acceptance]]
+name = "exclusive-mode-bit-perfect-render-path"
+detail = "When `exclusive_mode = true`, the delivery plugin renders the `pcm.evo` front-end with NO `type plug` node — it pins directly at the card's `hw:` terminus so source bytes reach the DAC without automatic format conversion. When `exclusive_mode = false`, the renderer falls through to the `plug`-fronted path (current default). The rendered drop-in is byte-identical for identical inputs (the existing determinism guarantee on `render_drop_in` extends to the new field). Tested via two render-shape assertions: with-flag-on contains no `type plug` line targeting `pcm.evo` directly, and with-flag-off contains the existing `type plug` line. The single canonical runtime path: there is one `render_drop_in` function; the flag selects a branch within it, never a parallel renderer."
+
+[[acceptance]]
+name = "exclusive-mode-delivery-shelf-contract"
+detail = "The bit-perfect rendering capability is an `audio.delivery` shelf contract: any plugin admitted to the shelf MUST honour the operator's `exclusive_mode = true` setting by rendering a chain whose front-end has no in-chain digital-conversion node (no `plug`, no `softvol`, no rate conversion). The reference plugin `org.evoframework.delivery.alsa` satisfies this by branching `render_drop_in` on the field. Plugins on the shelf that cannot render the bit-perfect path MUST signal the gap via an operator-readable WARN happening on subject update — they MUST NOT silently fall through to the non-bit-perfect chain. The static manifest field `capabilities.delivery.bit_perfect_capable` is reserved for plugins that ALWAYS render bit-perfect (the SDK enforces `bit_perfect_capable => exclusive_mode` at manifest parse); a runtime-toggleable plugin keeps both false in its manifest and honours the operator setting through the renderer branch."
+
+[[acceptance]]
+name = "crossfade-seconds-domain-zero-to-thirty"
+detail = "set_crossfade_seconds MUST refuse values outside 0..=30 with a structured Permanent error naming the offending value + the accepted range. `0` is a valid value and disables crossfade entirely (the audiophile default). The playback warden translates the persisted seconds count into MPD's `crossfade <n>` protocol verb on the next subject-update window."
+
+[[acceptance]]
+name = "gapless-bool-domain"
+detail = "set_gapless accepts a bool payload only; any other shape is a structured Permanent error. The playback warden engages MPD's single-mode-off + queue-traversal with zero-pause when `true`, and the default single-track behaviour when `false`. The setting is orthogonal to `crossfade_seconds` (operator may combine them in any pairing; the warden applies both verbs)."
+
+[[acceptance]]
+name = "eq-band-count-and-domain"
+detail = "The parametric EQ carries exactly 10 bands. Each band carries `{ freq_hz: u32 (20..=20000), gain_db: f32 (-15.0..=15.0), q: f32 (0.1..=30.0) }`. set_eq_band refuses any band index outside 0..=9 with a structured Permanent error naming the offending index; refuses any out-of-range field value with a structured Permanent error naming the field + accepted range. The 10-band count is the schema-pinned canonical surface; plugins on the composition shelf claiming `eq_only` honour exactly these 10 bands."
+
+[[acceptance]]
+name = "eq-flat-defaults"
+detail = "set_eq_engaged defaults `false` (operator opts in). The 10 bands default to flat: `{ freq_hz: 1000, gain_db: 0.0, q: 1.0 }` for all 10 indices. The audiophile-grade `do no harm` posture — an operator engaging EQ without configuring bands hears no change."
+
+[[acceptance]]
+name = "eq-preset-library-bounds"
+detail = "The named EQ preset library is bounded: at most 32 entries (`save_eq_preset` refuses on overflow with a structured Permanent error naming the cap; operator deletes a preset before saving another); each name is 1..=64 bytes (refuses empty + over-long with structured Permanent error naming the cap). Every saved preset carries exactly 10 bands and validates each band against the schema-pinned domain (freq_hz 20..=20000, gain_db -15.0..=15.0, q 0.1..=30.0). Recall + delete refuse on unknown names with a structured Permanent error naming the offending name and pointing the operator at `list_eq_presets` to enumerate. The preset does NOT carry `eq_engaged` — engagement is session state."
+
+[[acceptance]]
+name = "eq-preset-recall-emits-single-subject-update"
+detail = "`recall_eq_preset` replaces all 10 active eq_bands atomically and emits a SINGLE `audio.options.changed` happening with field `eq_bands` — not 10. This is the recall verb's architectural reason for existing alongside the per-band setter: subject-stream consumers observe one recall gesture, not ten band updates. The composition.alsa subscriber (or any future subject consumer) recomputes biquad coefficients once per recall, not once per band."
+
+# NOTE: payload_in / payload_out for the eight request
+# types are marked `tbd-review` pending plugin-author
+# review of the reference `org.evoframework.playback.options`'s
+# wire contract. The schema's request_type list,
+# subscriber surface, and acceptance criteria are stable;
+# the wire payload shapes land in a follow-up authoring
+# step. See evo-catalogue-schemas CHANGELOG.
