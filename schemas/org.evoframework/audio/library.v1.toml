@@ -57,6 +57,18 @@ shelf is the single source of truth for source state and
 per-song availability; consumer shelves MUST derive their
 available flags from the sticker (see audio.queue.v1
 acceptance row `queue-item-available-flag-derives-from-sticker`).
+
+Play history. `library.recently_played` answers the last
+hundred finished tracks, newest first, and
+`library.most_played` every track that has finished at least
+once, highest count first; both are reads of the plugin's own
+record and publish nothing. `library.forget_track` takes one
+track out of what browse, search and those two reads return,
+leaving the file, the source and the live queue as they are;
+`library.forget_album` does the same for every current track
+of one album, through the same set. `library.suggest` offers
+up to eight artist, album and title prefixes while the
+operator is still typing, from the MPD library alone.
 """
 
 # ----- Source-registration verbs -----
@@ -265,30 +277,41 @@ the cloud tree on demand instead of eager-batch-scanning.
 [[requests]]
 request_type = "library.search_library"
 description = """
-Search across registered sources. Payload is
+One query, one list. Payload is
 `{ v: 1, query: string, source_ids: [string...] | null,
    include_offline: bool, max_results: u32 }`.
-
-`source_ids` null means search every Online source;
-explicit list filters to that subset. `include_offline: false`
-(default) skips Offline sources silently; `true` includes
-them and serves results from the browse-tree cache when
-available + the cached listing is non-empty (stale results
-are flagged per-entry).
-
-`max_results` is capped at 1000 by the framework; values
-above 1000 are clamped silently.
+`source_ids` null means every enabled source; an explicit list
+narrows to that subset. `max_results` is capped at 1000;
+values above 1000 are clamped silently.
 
 Returns `{ v: 1, results: [SearchResult...], truncated: bool,
             stale_sources: [string...] }`. Each SearchResult
-mirrors BrowseEntry with the `kind` discriminant + an additional
-`source_id: string` field.
+mirrors BrowseEntry with the `kind` discriminant plus
+`source_id: string | null`.
 
-Cloud sources execute the search via the cloud's native
-search API (Google Drive `q=name contains 'X'`, OneDrive
-`$search=X`); local sources delegate to MPD's `search`
-command; NAS sources also via MPD's search against the
-mounted path.
+MPD is searched once for every source it serves — the local
+library, USB, NAS. Each hit is stamped once with the source it
+came from: the source whose mount the hit lies under. A hit
+under no registered source is kept, and its `source_id` is
+null.
+
+Order is the local library, then USB and NAS, then DLNA, then
+cloud. Within a rank, source id. Within a source, that
+source's own order.
+
+An enabled, online DLNA source is searched through the browse
+this plugin already uses: a walk of the ContentDirectory from
+the root. A walk that stops at 32 browses names that source in
+`stale_sources` and keeps the hits it already found. An
+enabled cloud source is named in `stale_sources`; it is not
+searched, and it is not filled with invented hits. A source
+that was asked and failed is named there too.
+
+A forgotten track is omitted, whether its URI is a library
+path or a `dlna:` identity. An offline or retired source is
+not in the results. When `include_offline` is true, that
+source is named in `stale_sources` and still has no hits.
+There is no browse-tree cache behind this verb.
 """
 
 [[requests]]
@@ -439,6 +462,143 @@ Operators calling this verb during a warm-start or an idle
 `Database` / `Update` burst will see the sweep-in-flight envelope;
 the next call after the concurrent sweep completes returns the
 fresh state.
+"""
+
+# ----- Play-history reads -----
+
+[[requests]]
+request_type = "library.recently_played"
+description = """
+The last plays, newest first. Payload is
+`{ v: 1, limit?: u32 }`; `limit` defaults to 100, and a larger
+limit is 100. The answer is
+`{ v: 1, plays: [{ uri: string, finished_at: u64 }], cap: 100 }`.
+`finished_at` is seconds since the Unix epoch. The same track
+can appear more than once. The plugin keeps the last hundred
+plays; the 101st drops the oldest.
+
+A play is a track that reached its end: the player moved on,
+or stopped, because the song ended. A skip — next, previous,
+another row, clear, an operator stop — is not a play. A pause
+is not a play. A stream with no end is not a play. The same
+track finishing again is another play. One window is the limit
+of reading MPD's status: a stop, or a seek back to the start,
+inside the last two seconds plus the crossfade counts as a
+finish. The identity is the URI the queue uses.
+
+The history lives in the plugin's own state and survives a
+restart. The read is read-only: nothing is written into the
+music directory, and no subject is published.
+"""
+
+[[requests]]
+request_type = "library.most_played"
+description = """
+Every track that has finished at least once, highest count
+first. Payload is `{ v: 1, limit?: u32 }`; `limit` defaults to
+100, and a larger limit is 1000. The answer is
+`{ v: 1, tracks: [{ uri: string, count: u64, last_finished_at: u64 }] }`.
+An equal count keeps the more recently finished track first.
+Every returned count is one or more: a track that has never
+finished is absent, and a count of zero is not a stand-in for
+the rest of the library.
+
+The stored counts cover every finish, including plays that
+have fallen out of the last hundred; the answer is the top of
+that list. What counts as a play is as for
+`library.recently_played`.
+
+The read is read-only: nothing is written into the music
+directory, and no subject is published.
+"""
+
+# ----- Forgetting a track -----
+
+[[requests]]
+request_type = "library.forget_track"
+description = """
+Take one track out of the library the operator browses. Payload
+is `{ v: 1, uri: string }`; the URI is the one the queue uses.
+An empty URI is refused. The answer is
+`{ v: 1, status: "ok", uri: string, already_forgotten: bool }`;
+forgetting a track that is already forgotten is that same
+answer with `already_forgotten` true.
+
+The file stays on disk. The source stays registered — this is
+not `library.remove_source`. The live queue is left as it is.
+A library update does not bring the track back. The forgotten
+set is the plugin's own state, under its state directory, and
+survives a restart; when that file cannot be written the verb
+still answers ok and the set is only in memory, reported.
+
+After the answer, `library.browse_library`, the facet drills
+(`library.browse_by_*` with a selector), `library.search_library`,
+`library.recently_played` and `library.most_played` do not
+return that URI. `library.list_works` and
+`library.get_work_recordings` still list it.
+
+The verb publishes no subject.
+"""
+
+[[requests]]
+request_type = "library.forget_album"
+description = """
+Take every track of one album out of the library the operator
+browses. Payload is `{ v: 1, album: string, parent?: { tag:
+string, value: string } }`. `album` is the identity
+`library.browse_by_album` already drills: the tile's `album_id`
+or its display title. `parent` is the same optional artist
+context that drill takes, and no other shape. An empty `album`
+is refused. An album that resolves to no track is refused.
+
+The answer is
+`{ v: 1, status: "ok", album: string, forgotten: [string],
+newly_forgotten: u32, already_forgotten: u32 }`. `forgotten` is
+the track URIs the drill would list now. Each of them is
+forgotten through the set `library.forget_track` keeps — there
+is one set — and a track forgotten this way is already
+forgotten for that verb.
+
+The files stay on disk. The source stays registered — this is
+not `library.remove_source`. The live queue is left as it is;
+the verb's only MPD traffic is the drill's own read. A library
+update does not bring those tracks back. A file added to that
+album later is not forgotten: the set holds URIs, not the
+folder.
+
+After the answer, `library.browse_library`, the facet drills,
+`library.search_library`, `library.recently_played` and
+`library.most_played` omit those URIs. The album tile is
+omitted from `library.browse_by_album`'s list when none of its
+tracks remain, and a tile that still has tracks counts only
+those in `track_count`. `library.list_works` and
+`library.get_work_recordings` still list a forgotten track.
+
+The verb publishes no subject.
+"""
+
+# ----- Suggestions -----
+
+[[requests]]
+request_type = "library.suggest"
+description = """
+Suggestions while the operator is still typing. Payload is
+`{ v: 1, prefix: string }`. An empty prefix — including one
+that is only spaces — answers `{ v: 1, suggestions: [] }` and
+asks nothing. Otherwise the answer is
+`{ v: 1, suggestions: [string] }`, at most eight strings.
+
+Artists, then albums, then track titles, each in the order MPD
+listed them. A string is kept when it begins with the prefix,
+case-insensitively. Duplicates are dropped case-insensitively,
+and the first spelling is the one kept. A forgotten track's
+title is not offered; a title that a kept track also carries
+still is.
+
+This is not `library.search_library`, which is the submitted
+search. It does not walk DLNA. It does not name a cloud
+source, and it does not invent cloud hits. It publishes no
+subject.
 """
 
 # ----- Acceptance rows -----
