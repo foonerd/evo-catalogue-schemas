@@ -287,8 +287,8 @@ name = "play_capture"
 payload_in = """
 `{ v: 1, capture: string, title?: string, artist?: string, album?: string }`.
 `capture` names a capture source the plugin owns from a closed table. The
-only entry is `"airplay"`, which the plugin maps to a fixed local
-capture of the device's reserved Loopback substream; the caller never
+entries are `"airplay"` and `"bluetooth"`, each of which the plugin maps to
+a fixed local capture of its own reserved Loopback substream; the caller never
 supplies a device or a URI, and any other `capture` is a Permanent
 refusal. `title`, `artist` and `album` are at most 256 characters each
 and become the item's tags. Adds one item to the END of the queue,
@@ -296,6 +296,11 @@ tags it, and plays it; the other queue items are not touched. If the
 capture item already exists the verb updates its tags and plays it
 (idempotent). Refused as Transient (`capture_idle`) when nothing is
 writing to the capture, so a verb call cannot start an empty capture.
+Refused as Transient (`capture_busy`) when a different capture is being
+written to: one capture plays at a time. The refusal changes nothing (the
+queue, the playing item and the other capture are as they were), and
+`capture_idle` is reported in preference when this capture itself has no
+writer.
 """
 payload_out = "`{ v: 1, ok: true, queue_id: u32 }`."
 
@@ -376,6 +381,10 @@ detail = "play_capture adds to the end of the queue and end_capture removes only
 [[acceptance]]
 name = "capture-requires-a-writer"
 detail = "play_capture is refused (Transient, capture_idle) while the capture has no writer, so the verb cannot leave the player holding an empty live source."
+
+[[acceptance]]
+name = "one-capture-at-a-time"
+detail = "While one capture's substream is being written to, play_capture for a different capture is refused (Transient, capture_busy) and changes nothing. The same capture may restate itself (tags, play) while it is the only one written. A capture is never ended because another capture has no writer."
 
 [[acceptance]]
 name = "capture-verbs-carry-no-secret-and-no-media-path"

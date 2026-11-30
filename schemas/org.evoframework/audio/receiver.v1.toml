@@ -59,6 +59,12 @@ disabling and every pairing verb gate at `write:network_admin`. Its
 state is published on the `audio_receiver_bluetooth` subject. No pairing
 key is ever part of a reply or a subject payload: the Bluetooth stack
 holds them.
+A source that starts playing is decoded in the sink (SBC) and played
+through the local player as the `bluetooth` capture. A 48 kHz stream is
+converted to 44.1 kHz in the sink. One capture plays at a time, so a
+Bluetooth source and an AirPlay session refuse each other and the sink says
+so. The source's volume and track information are not carried in this
+release.
 """
 
 # ----- Request types -----
@@ -221,7 +227,7 @@ Read the Bluetooth sink's state. Payload is `{ v: 1 }` (an empty payload
 is accepted). Returns `{ v: 1, state: { v: 1, state, reason?, enabled,
 friendly_name, adapter, pairing?, devices, last_update_at_ms } }` where
 `state` is one of `disabled`, `starting`, `ready`, `pairing`,
-`connected`, `degraded` (`streaming` is added when the sink takes audio);
+`connected`, `streaming`, `degraded`;
 `reason` is present only when `degraded` and is one of
 `bluetooth_unavailable` (the stack is not running or cannot be reached),
 `no_adapter`, `adapter_blocked` (the radio is blocked; the plugin never
@@ -233,6 +239,17 @@ window is open; `devices` is a list of `{ address, name, paired,
 connected }` for the devices the stack knows and is empty while the sink
 is disabled or degraded. `pairing` takes precedence over `connected` as
 the `state` word while a window is open; both facts are in the envelope.
+`streaming` is the state while the sink is playing a source's audio; it
+follows `pairing` in precedence and outranks `connected`. The envelope
+then carries `streaming: { device: { address, name }, since_ms }`. When a
+source wants to stream and is not taken, the envelope carries `blocked`,
+one of `capture_busy` (another capture, such as AirPlay, is playing),
+`playback_refused` (the player did not take the capture or did not answer),
+`loopback_unavailable` (the reserved Loopback substream is missing or held),
+`transport_refused` (the stack would not hand over the stream) or
+`unsupported_rate` (the source streams at a rate other than 44.1 or 48 kHz);
+the sink asks again now and then and plays the source when it can. `blocked`
+is absent when nothing is being refused. Neither field carries a pairing key.
 No pairing key is part of the envelope. The same envelope is the subject
 payload. No scope required.
 """
@@ -336,3 +353,31 @@ detail = "If the radio was off when the sink was enabled the plugin powers it on
 [[acceptance]]
 name = "bluetooth-leaves-the-other-receivers-unchanged"
 detail = "Enabling or disabling the Bluetooth sink MUST NOT change the DLNA renderer's or the AirPlay receiver's state or sockets, and the reverse."
+
+[[acceptance]]
+name = "bluetooth-takes-audio-only-when-it-can-be-played"
+detail = "The sink acquires a source's stream only after everything that can refuse has agreed: the reserved Loopback substream opens and the player takes the capture. A refused source is left unacquired and shown as blocked with a reason code; nothing is queued by a refused attempt."
+
+[[acceptance]]
+name = "bluetooth-stream-end-gives-everything-back"
+detail = "When a stream ends (the source stops or disconnects, the operator stops the capture, the sink is disabled, the Bluetooth stack goes away, the player stops answering, or the device fails) the stream is released to the stack before the capture is taken out of the player, the Loopback substream is closed, and the queue is as it was before the stream began. When the source simply stops, what the sink holds (at most a few tenths of a second) plays out first."
+
+[[acceptance]]
+name = "bluetooth-audio-is-never-resampled-from-the-wrong-rate"
+detail = "A source at 44.1 kHz is played as sent. A source at 48 kHz is converted to 44.1 kHz with a fixed-ratio filter. A source at any other rate is refused with `unsupported_rate` and nothing is played."
+
+[[acceptance]]
+name = "bluetooth-bounds-its-delay"
+detail = "The sink gathers about a fifth of a second before it starts and holds no more than half a second: if the source runs ahead of the output clock (or sends a backlog) the oldest audio is dropped in short steps, and a dry spell is one clean gap of quiet that ends when a fifth of a second has gathered again, not a stutter. A packet that never arrives is replaced by the same length of quiet, so the stream keeps its length. A source that begins its packet numbering again is followed after a few packets."
+
+[[acceptance]]
+name = "bluetooth-operator-stop-is-held-against-the-source"
+detail = "When the operator stops the capture in the player, the sink ends the stream, gives the stream back to the stack and does not show a fault. A source that is still sending and asks to start again within a few seconds is not taken, and stays held until it has stopped asking, has disconnected, or starts again after that grace (a new play). This is a hold, not a pause: the sink cannot tell the source to stop, so a source that keeps sending is played again once it has cycled its stream (about twenty to thirty seconds with the lab source)."
+
+[[acceptance]]
+name = "bluetooth-refused-source-is-asked-about-again"
+detail = "A source that wants to stream and is refused (another capture is playing, the player or the Loopback substream is unavailable) is left unacquired and shown as blocked, and is asked about again every few seconds while it keeps asking. It is played as soon as it can be; a source that has stopped asking is not played."
+
+[[acceptance]]
+name = "bluetooth-and-airplay-refuse-each-other"
+detail = "With one of the Bluetooth sink and the AirPlay receiver playing, the other is refused its capture by the player (capture_busy) and nothing of the one playing is disturbed. The refused Bluetooth sink says so (blocked: capture_busy). The refused AirPlay receiver's own display of the refusal is the AirPlay occupant's to state."
