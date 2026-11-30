@@ -59,6 +59,13 @@ A component that is not on offer at that version, not installed, or whose
 signed hash or signature does not verify is refused by the worker and
 reported through `updater.status` as `refused`; a bundle the steward does
 not admit is restored and reported as `rolled_back`.
+A bundle whose privileges record names a host program the device does not
+have (under `required_binaries`; the wrappers the host files deliver, whose
+names begin `evo-`, are not asked about) is refused before anything is
+changed and reported through `updater.status` as `refused` with
+`error.code` `host_package_missing`; the detail names each missing program
+and the package that provides it. The updater installs no package: the
+installer brings it, and the apply is asked again.
 """
 
 [[requests]]
@@ -111,6 +118,10 @@ detail = "An applied component was named by a registry or host-files document wh
 [[acceptance]]
 name = "updater-apply-keeps-the-previous-bundle-never-touches-plugin-state-and-restores-on-failure"
 detail = "An apply of a plugin copies the installed bundle to a rollback directory, replaces the bundle by rename, and restarts the steward. It never reads, writes, moves or removes the plugin's `state/` or `credentials/`. If the plugin is not admitted again within the bound, the previous bundle is restored, the steward restarted, and the run ends `rolled_back`; the failed version is not recorded as applied."
+
+[[acceptance]]
+name = "updater-apply-refuses-a-bundle-the-device-cannot-host"
+detail = "Before the installed bundle is copied, moved or replaced, the helper reads the new bundle's privileges record and looks on the device for every program it names under required_binaries (other than the distribution's own evo- wrappers). If one is missing the run ends refused with host_package_missing naming the program and its package; the installed bundle, its plugin state, the rollback copies and the steward are as they were, and nothing is recorded as applied. A bundle whose programs are all present is applied as before."
 
 [[acceptance]]
 name = "updater-status-reports-starting-until-the-helper-records-a-newer-run"
