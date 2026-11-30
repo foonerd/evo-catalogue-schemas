@@ -110,12 +110,18 @@ enabled, friendly_name, port, open, session?, last_update_at_ms } }`
 where `state` is one of `disabled`, `starting`, `advertising`,
 `session`, `degraded`; `reason` is present only when `degraded` and is
 a code such as `avahi_unavailable`, `loopback_unavailable`,
-`port_bind_failed`, `playback_refused` or `name_unavailable`;
+`port_bind_failed`, `playback_refused`, `capture_busy` or
+`name_unavailable`;
 `enabled` is the operator
 switch; `port` is the TCP control port, `0` until the first enable;
 `open` is `true` when no password is set, so any device on the local
 network may send audio; `session` is present only while `state` is
 `session` and is `{ peer, since_ms }` with `peer` the sender's address.
+`capture_busy` is the reason after a sender was refused because the player
+was playing another capture (the Bluetooth sink's, say); it is shown for
+about a minute after the last such refusal and is shown again when a
+sender is refused again. `playback_refused` is any other refusal by the
+player.
 The password is never part of this envelope or of the subject payload.
 The same envelope is the subject payload. No scope required.
 """
@@ -380,4 +386,4 @@ detail = "A source that wants to stream and is refused (another capture is playi
 
 [[acceptance]]
 name = "bluetooth-and-airplay-refuse-each-other"
-detail = "With one of the Bluetooth sink and the AirPlay receiver playing, the other is refused its capture by the player (capture_busy) and nothing of the one playing is disturbed. The refused Bluetooth sink says so (blocked: capture_busy). The refused AirPlay receiver's own display of the refusal is the AirPlay occupant's to state."
+detail = "With one of the Bluetooth sink and the AirPlay receiver playing, the other is refused its capture by the player (capture_busy) and nothing of the one playing is disturbed. The refused Bluetooth sink says so (blocked: capture_busy). The refused AirPlay receiver is `degraded` with reason `capture_busy`."
