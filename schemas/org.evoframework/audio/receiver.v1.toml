@@ -7,8 +7,8 @@
 # finds the device and sends audio to it. One plugin per protocol stocks
 # the shelf, each with its own disjoint verb set, under the multi-occupant
 # admission gate (the same arrangement as `networking.shares`). This shape
-# carries the DLNA renderer's verbs and the AirPlay receiver's; the
-# Bluetooth sink adds its own as a further occupant.
+# carries the DLNA renderer's verbs, the AirPlay receiver's and the
+# Bluetooth sink's.
 #
 # Reference plugin: `org.evoframework.receiver.dlna` in evo-device-audio.
 # It is the renderer: it advertises over SSDP, serves the device and
@@ -20,6 +20,13 @@
 # evo-device-audio. It is an AirPlay 2 audio receiver (buffered audio
 # only), advertises over mDNS, and plays what a sender streams to it
 # through the local player. It is orthogonal to `receiver.dlna`.
+#
+# Reference plugin for Bluetooth: `org.evoframework.receiver.bluetooth` in
+# evo-device-audio. It is an A2DP sink built on the platform's Bluetooth
+# stack: it registers a sink endpoint and a pairing agent with the stack,
+# owns a bounded pairing window and the paired-device list, and plays what
+# a connected phone or computer sends through the local player. It is
+# orthogonal to `receiver.dlna` and `receiver.airplay`.
 
 schema_version = 1
 rack = "audio"
@@ -41,6 +48,17 @@ DLNA renderer it is disabled by default, holds no socket and no mDNS
 registration while disabled, and enabling or disabling it gates at
 `write:network_admin`. Its state is published on the
 `audio_receiver_airplay` subject.
+The Bluetooth occupant presents the device as a Bluetooth speaker.
+Like the other receivers it is disabled by default and holds no
+registration with the Bluetooth stack while disabled. Enabling it lets
+devices that are already paired connect; it does **not** make the
+device visible or pairable. Only an explicit, bounded pairing window
+does that, and the window closes on its own after at most 300 seconds,
+on the first successful pairing, on request, and on disable. Enabling,
+disabling and every pairing verb gate at `write:network_admin`. Its
+state is published on the `audio_receiver_bluetooth` subject. No pairing
+key is ever part of a reply or a subject payload: the Bluetooth stack
+holds them.
 """
 
 # ----- Request types -----
@@ -193,3 +211,128 @@ detail = "The sender's volume is mapped linearly onto the device's global volume
 [[acceptance]]
 name = "airplay-leaves-the-dlna-renderer-unchanged"
 detail = "Enabling or disabling the AirPlay receiver MUST NOT change the DLNA renderer's state or sockets, and the reverse."
+
+# ----- Bluetooth sink (further occupant; ADR-0209 / ADR-0210) -----
+
+[[requests]]
+request_type = "receiver.bluetooth.get_state"
+description = """
+Read the Bluetooth sink's state. Payload is `{ v: 1 }` (an empty payload
+is accepted). Returns `{ v: 1, state: { v: 1, state, reason?, enabled,
+friendly_name, adapter, pairing?, devices, last_update_at_ms } }` where
+`state` is one of `disabled`, `starting`, `ready`, `pairing`,
+`connected`, `degraded` (`streaming` is added when the sink takes audio);
+`reason` is present only when `degraded` and is one of
+`bluetooth_unavailable` (the stack is not running or cannot be reached),
+`no_adapter`, `adapter_blocked` (the radio is blocked; the plugin never
+unblocks it) or `endpoint_refused`; `enabled` is the operator switch;
+`friendly_name` is the name a phone shows; `adapter` is `{ present,
+powered, address? }` and describes the radio only while the sink is
+enabled; `pairing` is `{ until_ms }` and is present only while a pairing
+window is open; `devices` is a list of `{ address, name, paired,
+connected }` for the devices the stack knows and is empty while the sink
+is disabled or degraded. `pairing` takes precedence over `connected` as
+the `state` word while a window is open; both facts are in the envelope.
+No pairing key is part of the envelope. The same envelope is the subject
+payload. No scope required.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.enable"
+description = """
+Turn the Bluetooth sink on and persist the switch. Payload is `{ v: 1 }`.
+Powers the radio if it was off, makes sure the adapter is neither
+discoverable nor pairable (a window left open by an earlier run or by
+anything else is closed), registers the sink endpoint with the
+stack (and no pairing agent: see `start_pairing`), and returns the same shape as `get_state`. A
+missing stack, a missing or blocked adapter, or a refused registration
+leaves the sink enabled and `degraded` with a reason code and retried; it
+is not a verb error. Enabling an already-enabled sink changes nothing.
+Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.disable"
+description = """
+Turn the Bluetooth sink off and persist the switch. Payload is `{ v: 1 }`.
+Closes any pairing window, withdraws the endpoint, and puts the
+radio back to the power state it had when the sink was enabled. Paired
+devices are not forgotten. Returns the `disabled` state. Idempotent.
+Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.start_pairing"
+description = """
+Open the pairing window. Payload is `{ v: 1, seconds?: u32 }`;
+`seconds` is 1 to 300 and defaults to 120, anything else is a Permanent
+refusal and changes nothing. Makes the adapter discoverable and
+pairable until the window closes. The pairing agent is registered for
+the window and for nothing else, because the Bluetooth stack makes the
+adapter pairable whenever a default agent exists. The window closes after `seconds`, on the first successful
+pairing, on `stop_pairing`, and on `disable`. Opening a window that is
+already open restarts it. Refused as Permanent when the sink is not
+running (disabled or degraded). Returns the same shape as `get_state`
+with `state: "pairing"` and `pairing.until_ms`. Pairing is by Just Works
+and has no protection against a nearby device that pairs first while the
+window is open; keep it short. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.stop_pairing"
+description = """
+Close the pairing window now. Payload is `{ v: 1 }`. The adapter stops
+being discoverable and pairable and the pairing agent is withdrawn from
+this moment. Idempotent. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.forget_device"
+description = """
+Forget a paired device: disconnect it and drop its pairing. Payload is
+`{ v: 1, address: string }` where `address` is a Bluetooth device address
+(six hex pairs separated by colons) of a device the stack knows; anything
+else is a Permanent refusal and the payload is not echoed. Refused as
+Permanent when the sink is not running. Returns the same shape as
+`get_state`. Gates at `write:network_admin`.
+"""
+
+[[acceptance]]
+name = "bluetooth-default-disabled"
+detail = "A device that has never been told otherwise MUST come up with the Bluetooth sink disabled: nothing registered with the Bluetooth stack, and the adapter neither discoverable nor pairable. Enabling is an operator gesture."
+
+[[acceptance]]
+name = "bluetooth-gestures-gate-at-write-network-admin"
+detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state needs no scope. The framework dispatcher is the authoritative gate."
+
+[[acceptance]]
+name = "bluetooth-enable-does-not-make-the-device-visible"
+detail = "Enabling the sink MUST NOT make the adapter discoverable or pairable. It lets already-paired devices connect and nothing more. A window left open before the plugin started is closed when it starts."
+
+[[acceptance]]
+name = "bluetooth-pairing-is-a-bounded-window"
+detail = "The adapter is discoverable and pairable only inside a window opened by start_pairing, of at most 300 seconds. The window closes on timeout, on the first successful pairing, on stop_pairing and on disable. The host stack's own discoverable and pairable timeouts are set to the window's length plus a few seconds, as a backstop for a plugin that dies mid-window (the plugin's own close always comes first, because when the stack's timer closes the adapter instead, the stack reports it closed while the controller can stay visible over the air). The stack's original timeouts are put back when the window closes or, after a crash, at the next start, and a start that follows a window that died clears any stale visibility with a real change of state."
+
+[[acceptance]]
+name = "bluetooth-has-no-pairing-agent-outside-a-window"
+detail = "The pairing agent is registered for the length of a pairing window and withdrawn when it closes. The host stack makes the adapter pairable whenever a default agent is registered, so an agent present outside a window would leave the device open to pairing without any prompt. While the sink is enabled the plugin closes the adapter again if anything else opens it outside a window."
+
+[[acceptance]]
+name = "bluetooth-authorises-audio-services-of-paired-devices-only"
+detail = "While the pairing agent is registered it authorises a service request only for an audio profile (A2DP and the audio/video remote control profiles) and only for a device that is paired or is pairing. A device paired inside the window is marked trusted, so the stack authorises its audio profiles later with no agent present."
+
+[[acceptance]]
+name = "bluetooth-keeps-no-pairing-key"
+detail = "No pairing key appears in any state envelope, subject payload, get_state reply, log line or error text, and none is stored by the plugin. The host stack holds them. forget_device removes a pairing through the stack."
+
+[[acceptance]]
+name = "bluetooth-says-why-it-is-degraded"
+detail = "A missing Bluetooth stack, a missing adapter, a blocked radio and a refused registration each leave the sink enabled and degraded with a distinct reason code and a retry. A blocked radio is never unblocked by the plugin. A degraded sink holds no registration and leaves the adapter closed."
+
+[[acceptance]]
+name = "bluetooth-leaves-the-radio-as-found"
+detail = "If the radio was off when the sink was enabled the plugin powers it on, and puts it back off when the sink is disabled; if it was on it is left on."
+
+[[acceptance]]
+name = "bluetooth-leaves-the-other-receivers-unchanged"
+detail = "Enabling or disabling the Bluetooth sink MUST NOT change the DLNA renderer's or the AirPlay receiver's state or sockets, and the reverse."
