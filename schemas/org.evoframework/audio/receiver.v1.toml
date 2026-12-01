@@ -231,8 +231,8 @@ request_type = "receiver.bluetooth.get_state"
 description = """
 Read the Bluetooth sink's state. Payload is `{ v: 1 }` (an empty payload
 is accepted). Returns `{ v: 1, state: { v: 1, state, reason?, enabled,
-friendly_name, adapter, pairing?, devices, last_update_at_ms } }` where
-`state` is one of `disabled`, `starting`, `ready`, `pairing`,
+friendly_name, adapter, pairing?, devices, remote?, last_update_at_ms } }`
+where `state` is one of `disabled`, `starting`, `ready`, `pairing`,
 `connected`, `streaming`, `degraded`;
 `reason` is present only when `degraded` and is one of
 `bluetooth_unavailable` (the stack is not running or cannot be reached),
@@ -255,9 +255,23 @@ one of `capture_busy` (another capture, such as AirPlay, is playing),
 `transport_refused` (the stack would not hand over the stream) or
 `unsupported_rate` (the source streams at a rate other than 44.1 or 48 kHz);
 the sink asks again now and then and plays the source when it can. `blocked`
-is absent when nothing is being refused. Neither field carries a pairing key.
-No pairing key is part of the envelope. The same envelope is the subject
-payload. No scope required.
+is absent when nothing is being refused. `remote` is present only while a
+connected device says something of its own controls, and is
+`{ device, volume_percent?, player? }`: `device` is `{ address, name }`;
+`volume_percent` is the volume the device set, an integer 0 to 100, present
+once the device has set one; `player` is the device's media player as the
+Bluetooth stack reports it, `{ status, track?, position_ms? }`, absent when
+the device has none. `status` is one of `playing`, `paused`, `stopped`,
+`seeking_forward`, `seeking_back`, `error`. `track` is present only when the
+device names something and may hold any of `title`, `artist`, `album` (text),
+`duration_ms`, `track_number`, `track_count` (integers); a field the device
+did not send is absent. While the sink is playing a device's stream the same
+`title`, `artist` and `album` are what the player shows for the capture, and
+a change of `volume_percent` sets the player's volume to the same number (the
+volume a stream starts with is not applied; only changes after it are).
+`remote` is absent while the sink is disabled or degraded. No artwork is
+carried. Neither field carries a pairing key. No pairing key is part of the
+envelope. The same envelope is the subject payload. No scope required.
 """
 
 [[requests]]
@@ -320,13 +334,37 @@ Permanent when the sink is not running. Returns the same shape as
 `get_state`. Gates at `write:network_admin`.
 """
 
+[[requests]]
+request_type = "receiver.bluetooth.control"
+description = """
+Send a command to the connected device's media player. Payload is
+`{ v: 1, action }` where `action` is one of `play`, `pause`, `stop`,
+`next`, `previous`; anything else is a Permanent refusal and the payload
+is not echoed. The command goes to the device's player as the Bluetooth
+stack exposes it; what the device does with it is the device's. Returns
+the same shape as `get_state`; the answer is the state when the command
+was sent, so the device's own answer (a changed `status`, a new `track`)
+arrives on the subject. Refused as Permanent when the sink is not running
+or no connected device has a player. Refused as Transient (retry) when the
+device or the stack does not take the command. No scope is required, as
+for the player's own transport verbs.
+"""
+
 [[acceptance]]
 name = "bluetooth-default-disabled"
 detail = "A device that has never been told otherwise MUST come up with the Bluetooth sink disabled: nothing registered with the Bluetooth stack, and the adapter neither discoverable nor pairable. Enabling is an operator gesture."
 
 [[acceptance]]
 name = "bluetooth-gestures-gate-at-write-network-admin"
-detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state needs no scope. The framework dispatcher is the authoritative gate."
+detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state and control need no scope. The framework dispatcher is the authoritative gate."
+
+[[acceptance]]
+name = "bluetooth-avrcp-volume-and-track-follow-the-phone"
+detail = "While a connected phone's stream is playing, a change of the phone's reported volume (not the volume at stream start) sets the player's volume to the same 0–100 percent, and the phone's title, artist and album become the capture's tags. Cover art is not carried on this schema revision."
+
+[[acceptance]]
+name = "bluetooth-avrcp-control-drives-the-phone"
+detail = "receiver.bluetooth.control with action play, pause, stop, next or previous is sent to the connected phone's media player. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present."
 
 [[acceptance]]
 name = "bluetooth-enable-does-not-make-the-device-visible"
