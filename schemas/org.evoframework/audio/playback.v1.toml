@@ -307,11 +307,16 @@ payload_out = "`{ v: 1, ok: true, queue_id: u32 }`."
 [[verbs]]
 name = "set_capture_tags"
 payload_in = """
-`{ v: 1, capture: string, title?: string, artist?: string, album?: string }`
-with the same limits. Replaces the capture item's tags (fields not given
-are cleared, as the sender's metadata is a complete statement of the
-current track). Refused as Transient (`capture_absent`) when no capture
-item exists.
+`{ v: 1, capture: string, title?: string, artist?: string, album?: string, artwork_hash?: string }`
+with the same limits. `artwork_hash`, when present, is 64 lowercase
+hexadecimal digits; anything else is a Permanent refusal. Replaces the
+capture item's tags (fields not given are cleared, as the sender's
+metadata is a complete statement of the current track). While that
+capture is the current song and a hash is held, `now_playing.artwork_url`
+is `/api/v1/audio/artwork/<hash>`. Every other song keeps the
+artist-and-album lookup. The hash is dropped when the capture is played
+again or ended, or restated without a hash. Refused as Transient
+(`capture_absent`) when no capture item exists.
 """
 payload_out = "`{ v: 1, ok: true }`."
 
@@ -399,6 +404,10 @@ detail = "play_capture adds to the end of the queue and end_capture removes only
 [[acceptance]]
 name = "capture-requires-a-writer"
 detail = "play_capture is refused (Transient, capture_idle) while the capture has no writer, so the verb cannot leave the player holding an empty live source."
+
+[[acceptance]]
+name = "capture-artwork-hash-is-the-senders-cover"
+detail = "set_capture_tags may carry artwork_hash, 64 lowercase hexadecimal digits. While that capture is the current song, now_playing.artwork_url is /api/v1/audio/artwork/<hash>. A missing hash leaves the artist-and-album lookup. The hash is dropped when the capture is played again or ended, or restated without a hash."
 
 [[acceptance]]
 name = "capture-progress-is-the-senders-clock"

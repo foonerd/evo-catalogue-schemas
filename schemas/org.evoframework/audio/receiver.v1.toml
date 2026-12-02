@@ -117,6 +117,16 @@ switch; `port` is the TCP control port, `0` until the first enable;
 `open` is `true` when no password is set, so any device on the local
 network may send audio; `session` is present only while `state` is
 `session` and is `{ peer, since_ms }` with `peer` the sender's address.
+`remote` is present only while that sender gave a `DACP-ID` and an
+`Active-Remote` the receiver accepted, and is `{ device, player }`:
+`device` is `{ address }`; `player` is `{ status, track?, position_ms?,
+controllable, browsable }`. `status` is `playing` or `paused`. `track`
+may hold `title`, `artist`, `album`, `duration_ms`. `position_ms` is the
+position at the last change, not the live playhead; the live number is
+the player's `now_playing.elapsed_ms`. `controllable` is true when the
+remote can be called. `browsable` is false on this revision: the play
+queue is not in this schema. No volume field: sender volume still reaches
+the player as before.
 `capture_busy` is the reason after a sender was refused because the player
 was playing another capture (the Bluetooth sink's, say); it is shown for
 about a minute after the last such refusal and is shown again when a
@@ -154,6 +164,31 @@ and returns the `disabled` state. Idempotent. Gates at
 `write:network_admin`.
 """
 
+[[requests]]
+request_type = "receiver.airplay.control"
+description = """
+Send a transport command to the streaming sender's own player over DACP.
+Payload is `{ v: 1, action }` where `action` is one of `play`, `pause`,
+`stop`, `next`, `previous`. `play` is DACP `playresume`. Anything else is
+a Permanent refusal and the payload is not echoed. The request goes only
+to `_dacp._tcp` named `iTunes_Ctrl_<DACP-ID>` and only when that service
+answers from the same address the sender's stream came from. Returns the
+same shape as `get_state`. Refused as Permanent when the receiver is not
+in a session or the sender gave no remote identity. Refused as Transient
+when the service cannot be reached. A wrong host is a refusal and nothing
+is sent. No scope is required, as for Bluetooth `control`.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.seek"
+description = """
+Seek the streaming sender's player to an absolute position. Payload is
+`{ v: 1, position_ms }`, sent as DACP `dacp.playingtime`. A position past
+a known track length is a Permanent refusal. The same address rule as
+`control` applies. No scope is required, as for `control`. The player's
+own `seek` on a live capture stays refused.
+"""
+
 # ----- Acceptance rows -----
 
 [[acceptance]]
@@ -186,11 +221,15 @@ detail = "A device that has never been told otherwise MUST come up with the AirP
 
 [[acceptance]]
 name = "airplay-gestures-gate-at-write-network-admin"
-detail = "receiver.airplay.enable and receiver.airplay.disable declare `write:network_admin` in the plugin manifest. get_state needs no scope. The framework dispatcher is the authoritative gate; the plugin never re-checks the principal."
+detail = "receiver.airplay.enable and receiver.airplay.disable declare `write:network_admin` in the plugin manifest. get_state, control and seek need no scope. The framework dispatcher is the authoritative gate; the plugin never re-checks the principal."
 
 [[acceptance]]
 name = "airplay-advertises-both-service-types"
 detail = "While enabled and not degraded, the device is registered as `_airplay._tcp` and `_raop._tcp` with the same instance name and control port, and the registration carries the password-required flag exactly when a password is set. After disable, and before the first enable, neither service is registered."
+
+[[acceptance]]
+name = "airplay-remote-control-is-the-senders-address-only"
+detail = "The receiver declares outbound_network. The only outbound TCP is DACP to the streaming sender, and only when the resolved iTunes_Ctrl service address is the sender's stream address. No other host is contacted. A sender with no DACP-ID or Active-Remote is not controllable; the stream still plays."
 
 [[acceptance]]
 name = "airplay-holds-no-socket-while-disabled"
