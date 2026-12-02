@@ -325,6 +325,24 @@ present succeeds.
 """
 payload_out = "`{ v: 1, ok: true }`."
 
+[[verbs]]
+name = "set_capture_progress"
+payload_in = """
+`{ v: 1, capture: string, elapsed_ms: u32, duration_ms: u32 }`. `capture`
+is a name from the closed table (`airplay`, `bluetooth`). `elapsed_ms` is
+whole milliseconds, held to `duration_ms`. `duration_ms` is more than zero
+and at most seven days. While that capture is the current song,
+`get_now_playing` and the `audio_playback_now_playing` subject carry the
+two numbers as `elapsed_ms` and `duration_ms` in place of the time the
+player has had the stream open. The statement is dropped when the capture
+is played again or ended, and is not believed once the sender has not
+repeated it for 15 seconds. The player still refuses to seek a live
+capture. Refused as Transient `capture_absent` when the capture is not in
+the queue; any other bad payload is Permanent. No scope is required, as
+for `play_capture`.
+"""
+payload_out = "`{ v: 1, ok: true }`."
+
 # Acceptance criteria a plugin claiming to satisfy this
 # shape MUST meet. The framework does not enforce these at
 # admission (no runtime assertion harness yet); they
@@ -372,7 +390,7 @@ detail = "The warden honours a `get_now_playing` read request_type that returns 
 
 [[acceptance]]
 name = "capture-resolves-from-a-closed-table"
-detail = "play_capture, set_capture_tags and end_capture accept only capture names the plugin owns, and resolve each to a fixed local capture inside the plugin. A request cannot name a device, a URI or a path; play_now still accepts only the URI forms it accepts today."
+detail = "play_capture, set_capture_tags, set_capture_progress and end_capture accept only capture names the plugin owns, and resolve each to a fixed local capture inside the plugin. A request cannot name a device, a URI or a path; play_now still accepts only the URI forms it accepts today."
 
 [[acceptance]]
 name = "capture-is-non-destructive-to-the-queue"
@@ -381,6 +399,10 @@ detail = "play_capture adds to the end of the queue and end_capture removes only
 [[acceptance]]
 name = "capture-requires-a-writer"
 detail = "play_capture is refused (Transient, capture_idle) while the capture has no writer, so the verb cannot leave the player holding an empty live source."
+
+[[acceptance]]
+name = "capture-progress-is-the-senders-clock"
+detail = "set_capture_progress states how far into its track a live capture's sender is. While that capture is the current song, now_playing elapsed_ms and duration_ms are that statement, not the time the player has had the stream open. The statement is dropped when the capture is played again or ended, and after 15 seconds without a repeat. Seeking the live capture stays refused."
 
 [[acceptance]]
 name = "one-capture-at-a-time"

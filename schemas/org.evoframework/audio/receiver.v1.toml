@@ -260,8 +260,13 @@ connected device says something of its own controls, and is
 `{ device, volume_percent?, player? }`: `device` is `{ address, name }`;
 `volume_percent` is the volume the device set, an integer 0 to 100, present
 once the device has set one; `player` is the device's media player as the
-Bluetooth stack reports it, `{ status, track?, position_ms? }`, absent when
-the device has none. `status` is one of `playing`, `paused`, `stopped`,
+Bluetooth stack reports it, `{ status, track?, position_ms?, browsable }`,
+absent when the device has none. `browsable` is a boolean, always present
+with `player`: `true` when the phone lets its player be browsed (the stack's
+`Browsable`), `false` when it does not say. `position_ms` is the position at
+the phone's last report, not a live playhead; the live number while a
+Bluetooth capture is current is the player's `now_playing.elapsed_ms`.
+`status` is one of `playing`, `paused`, `stopped`,
 `seeking_forward`, `seeking_back`, `error`. `track` is present only when the
 device names something and may hold any of `title`, `artist`, `album` (text),
 `duration_ms`, `track_number`, `track_count` (integers); a field the device
@@ -339,7 +344,10 @@ request_type = "receiver.bluetooth.control"
 description = """
 Send a command to the connected device's media player. Payload is
 `{ v: 1, action }` where `action` is one of `play`, `pause`, `stop`,
-`next`, `previous`; anything else is a Permanent refusal and the payload
+`next`, `previous`, `fast_forward`, `rewind`, `release`. `fast_forward` and
+`rewind` start the phone seeking and it goes on until another command or
+`release` ends it. There is no action that names a position: the Bluetooth
+stack has none. Anything else is a Permanent refusal and the payload
 is not echoed. The command goes to the device's player as the Bluetooth
 stack exposes it; what the device does with it is the device's. Returns
 the same shape as `get_state`; the answer is the state when the command
@@ -350,13 +358,57 @@ device or the stack does not take the command. No scope is required, as
 for the player's own transport verbs.
 """
 
+[[requests]]
+request_type = "receiver.bluetooth.set_volume"
+description = """
+Send the player's volume to the phone. Payload is `{ v: 1, percent }`,
+an integer 0 to 100. The stack writes the transport's volume (0 to 127)
+and the phone moves its slider. Returns the same shape as `get_state`.
+Refused as Permanent when the sink is not running, no connected device
+has a volume, or `percent` is not 0 to 100. Refused as Transient when the
+phone or the stack does not take it. What the stack reports back from
+this write is not taken for the phone moving its own slider, so the
+player's volume is not set a second time. No scope is required, as for
+`control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.list_items"
+description = """
+List the folder the connected phone's player is open at. Payload is
+`{ v: 1 }`. Returns `{ v: 1, folder?, items: [{ path, name, type, playable }] }`;
+`type` is `folder`, `audio` or `video`; at most 200 entries; `path` is a
+handle to pass back. A phone that does not let its player be browsed, or
+no connected phone, gives `items: []`. Refused as Transient when the stack
+cannot list. No scope is required, as for `control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.open_folder"
+description = """
+Open a folder a listing gave and answer its listing (the same shape as
+`list_items`). Payload is `{ v: 1, path }`. Only a `path` handed out by a
+listing, and only a `folder`, is opened: anything else is a Permanent
+refusal. Refused as Transient when the stack cannot list. No scope is
+required, as for `control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.play_item"
+description = """
+Play an item a listing gave on the phone. Payload is `{ v: 1, path }`.
+Only a `playable` entry a listing handed out is played. Returns the same
+shape as `get_state`. Anything else is a Permanent refusal. No scope is
+required, as for `control`.
+"""
+
 [[acceptance]]
 name = "bluetooth-default-disabled"
 detail = "A device that has never been told otherwise MUST come up with the Bluetooth sink disabled: nothing registered with the Bluetooth stack, and the adapter neither discoverable nor pairable. Enabling is an operator gesture."
 
 [[acceptance]]
 name = "bluetooth-gestures-gate-at-write-network-admin"
-detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state and control need no scope. The framework dispatcher is the authoritative gate."
+detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state, control, set_volume, list_items, open_folder and play_item need no scope. The framework dispatcher is the authoritative gate."
 
 [[acceptance]]
 name = "bluetooth-avrcp-volume-and-track-follow-the-phone"
@@ -364,7 +416,7 @@ detail = "While a connected phone's stream is playing, a change of the phone's r
 
 [[acceptance]]
 name = "bluetooth-avrcp-control-drives-the-phone"
-detail = "receiver.bluetooth.control with action play, pause, stop, next or previous is sent to the connected phone's media player. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present."
+detail = "receiver.bluetooth.control with action play, pause, stop, next, previous, fast_forward, rewind or release is sent to the connected phone's media player. fast_forward and rewind seek until another command or release. There is no action that names a position. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present. audio.playback:seek on a live capture stays refused."
 
 [[acceptance]]
 name = "bluetooth-enable-does-not-make-the-device-visible"
