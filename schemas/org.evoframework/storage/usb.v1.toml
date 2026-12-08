@@ -313,8 +313,8 @@ payload = "tbd-review"
 # ---------------------------------------------------------------
 
 [[acceptance]]
-id = "list-drives-inventories-every-usb-partition"
-description = """
+name = "list-drives-inventories-every-usb-partition"
+detail = """
 `storage.usb.list_drives` returns EVERY USB-transport partition
 the runtime detected, including system-live partitions on a
 USB-booted device. Filtering happens at the consumer (UI) tier
@@ -323,8 +323,8 @@ never black-holed.
 """
 
 [[acceptance]]
-id = "role-classification-six-way"
-description = """
+name = "role-classification-six-way"
+detail = """
 Every `drive_record` carries a `role` from the six-way
 taxonomy (system-root / system-boot / system-efi / system-swap
 / system-adjacent / removable). The mapping is deterministic
@@ -336,8 +336,8 @@ passthrough).
 """
 
 [[acceptance]]
-id = "system-live-mount-refuse"
-description = """
+name = "system-live-mount-refuse"
+detail = """
 `storage.usb.mount` refuses `role ∈ {system-root, system-boot,
 system-efi, system-swap}` at the runtime layer with error
 class `system_live_partition`, regardless of operator
@@ -345,8 +345,8 @@ confirmation or alias-file entry. Non-negotiable.
 """
 
 [[acceptance]]
-id = "system-adjacent-opt-in-required"
-description = """
+name = "system-adjacent-opt-in-required"
+detail = """
 `storage.usb.mount` refuses `role = system-adjacent` unless
 the drive's alias entry in `aliases.toml` carries
 `mount_policy = "opt-in"`. Error class
@@ -356,8 +356,8 @@ before mount succeeds.
 """
 
 [[acceptance]]
-id = "live-fsck-refuse-on-system-live"
-description = """
+name = "live-fsck-refuse-on-system-live"
+detail = """
 `storage.usb.repair_filesystem` refuses `role ∈ system-live`
 with error class `system_live_partition`. Live fsck on a
 mounted-rw system partition would corrupt the filesystem;
@@ -366,8 +366,8 @@ that writes `/forcefsck` sentinel + optional reboot flag.
 """
 
 [[acceptance]]
-id = "stable-id-derivation-ladder"
-description = """
+name = "stable-id-derivation-ladder"
+detail = """
 Stable-id derives via the ladder: operator_alias → fs_label →
 vendor+model → model → synthesized. Alias persistence keyed
 on `(vendor, model, serial_short, partuuid)` survives replug
@@ -376,8 +376,8 @@ matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`; case preserved.
 """
 
 [[acceptance]]
-id = "vfat-oversize-refuse"
-description = """
+name = "vfat-oversize-refuse"
+detail = """
 `storage.usb.mount` refuses vfat volumes where
 `size_bytes > 2 TiB` with error class
 `mount_failed_oversized_vfat` + operator-visible copy string
@@ -386,8 +386,8 @@ silent fs-driver switch, no silent truncation.
 """
 
 [[acceptance]]
-id = "consumer-stop-before-mutation"
-description = """
+name = "consumer-stop-before-mutation"
+detail = """
 `storage.usb.safe_remove` and `storage.usb.repair_filesystem`
 dispatch `library.remove_source` for the drive's
 `library_source_id` BEFORE the mutation (sync / umount / fsck),
@@ -396,8 +396,8 @@ pattern. No fsck runs while MPD holds files open.
 """
 
 [[acceptance]]
-id = "rename-full-remount-cycle"
-description = """
+name = "rename-full-remount-cycle"
+detail = """
 `storage.usb.rename` runs the full remount cycle (consumer-stop
 → umount → rmdir old path → mount at new path → add_source
 under new id → republish). Files are never touched; the mount
