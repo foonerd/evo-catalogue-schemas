@@ -4,8 +4,9 @@
 # Usage:
 #   ./tools/validate.sh schemas/org.evoframework/<rack>/<shelf>.v<N>.toml
 #
-# Requires `evo-plugin-tool` (from a recent evo-core release) on
-# PATH, or the path passed via $EVO_PLUGIN_TOOL environment variable.
+# Requires `evo-plugin-tool` (from an evo-core release that has the
+# `catalogue validate-shelf-schema` subcommand) on PATH, or the path
+# passed via $EVO_PLUGIN_TOOL environment variable.
 
 set -euo pipefail
 
@@ -29,7 +30,17 @@ if ! command -v "$evo_plugin_tool" >/dev/null 2>&1; then
     exit 127
 fi
 
-# Run the schema validation. validate-shelf-schema is shipped
-# in recent evo-core releases; older evo-core releases do not
-# have this subcommand.
-exec "$evo_plugin_tool" validate-shelf-schema --schema "$schema_path"
+# The tool checks a schemas tree, not a single file: it takes
+# `catalogue validate-shelf-schema --schemas-path <dir>` and walks
+# `<dir>/<rack>/<shelf>.v<N>.toml`. So the named file is copied into
+# a directory of its own, under its rack directory name, and the tool
+# is pointed at that directory. Only the named file is checked, and
+# the directory is removed on every exit, including a failing check.
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+rack="$(basename "$(dirname "$(realpath "$schema_path")")")"
+mkdir -p "$stage/$rack"
+cp "$schema_path" "$stage/$rack/"
+
+"$evo_plugin_tool" catalogue validate-shelf-schema --schemas-path "$stage"
