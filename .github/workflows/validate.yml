@@ -2,7 +2,7 @@ name: validate
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.1.13.3]
   pull_request:
     branches: [main]
 
@@ -19,12 +19,8 @@ jobs:
         with:
           python-version: '3.11'
 
-      # Today's CI is a TOML parse check only. Once a recent
-      # evo-core release ships `evo-plugin-tool
-      # validate-shelf-schema`, this job swaps to invoking the
-      # tool against every schema file (see the commented stanza
-      # below). Until then, parse + structural sanity is the
-      # strongest check we can run without bootstrap circularity.
+      # Every .toml under the schemas tree must parse, including the
+      # `_rack.toml` files that lint-all.sh does not visit.
       - name: Parse every TOML file
         run: |
           python3 - <<'PY'
@@ -62,19 +58,16 @@ jobs:
           print(f'\nall {len(tomls)} TOML file(s) parsed successfully')
           PY
 
-      # Future: once a recent evo-core release ships
-      # `evo-plugin-tool validate-shelf-schema`, replace the
-      # parse-only step above with the full validation:
-      #
-      # - name: Install evo-plugin-tool
-      #   env:
-      #     EVO_CORE_TAG: <evo-core release tag>
-      #   run: |
-      #     cargo install \
-      #       --locked \
-      #       --git https://github.com/foonerd/evo-core \
-      #       --tag "$EVO_CORE_TAG" \
-      #       evo-plugin-tool
-      #
-      # - name: Validate every schema
-      #   run: ./tools/lint-all.sh
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.85
+
+      - name: Install evo-plugin-tool
+        run: |
+          cargo install \
+            --locked \
+            --git https://github.com/foonerd/evo-core \
+            --tag v0.1.13.0 \
+            evo-plugin-tool
+
+      - name: Validate every schema
+        run: ./tools/lint-all.sh
