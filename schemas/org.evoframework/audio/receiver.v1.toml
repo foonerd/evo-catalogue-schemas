@@ -385,16 +385,40 @@ Send a command to the connected device's media player. Payload is
 `{ v: 1, action }` where `action` is one of `play`, `pause`, `stop`,
 `next`, `previous`, `fast_forward`, `rewind`, `release`. `fast_forward` and
 `rewind` start the phone seeking and it goes on until another command or
-`release` ends it. There is no action that names a position: the Bluetooth
-stack has none. Anything else is a Permanent refusal and the payload
-is not echoed. The command goes to the device's player as the Bluetooth
-stack exposes it; what the device does with it is the device's. Returns
-the same shape as `get_state`; the answer is the state when the command
-was sent, so the device's own answer (a changed `status`, a new `track`)
-arrives on the subject. Refused as Permanent when the sink is not running
+`release` ends it. None of these actions takes a position; to go to a
+position, send `receiver.bluetooth.seek`. Anything else is a Permanent
+refusal and the payload is not echoed. The command goes to the device's
+player as the Bluetooth stack exposes it; what the device does with it is
+the device's. Returns the same shape as `get_state`; the answer is the
+state when the command was sent, so the device's own answer (a changed
+`status`, a new `track`) arrives on the subject. Refused as Permanent when the sink is not running
 or no connected device has a player. Refused as Transient (retry) when the
 device or the stack does not take the command. No scope is required, as
 for the player's own transport verbs.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.seek"
+description = """
+Take the connected device's player to a position in the track. Payload is
+`{ v: 1, position_ms }`, a whole number of milliseconds from the start of
+the track. The sink compares it with the position the device reports. A
+position ahead of it holds fast forward, a position behind it holds
+rewind, and the hold ends when the device reports the position asked for
+or one past it; a seek that is still short of it after a limit of time
+also ends. An equal position presses nothing. A new seek, turning the
+receiver off, and the device or its player going away each end a hold in
+progress. The hold is the device's own fast forward or rewind, so the
+device may land past the position asked for by as much as one of its own
+position steps. Returns the same shape as `get_state`; the answer is the
+state when the hold began, and the device's own position arrives on the
+subject. Refused
+as Permanent when the sink is not running, no connected device has a
+player, the device does not report where it is in the track, the position
+is past the end of the track, or `position_ms` is not a whole number from
+0 to 4294967295; the payload is not echoed. Refused as Transient (retry)
+when the device or the stack does not take the key. No scope is required,
+as for `control`. `control` does not take a position.
 """
 
 [[requests]]
@@ -447,7 +471,7 @@ detail = "A device that has never been told otherwise MUST come up with the Blue
 
 [[acceptance]]
 name = "bluetooth-gestures-gate-at-write-network-admin"
-detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state, control, set_volume, list_items, open_folder and play_item need no scope. The framework dispatcher is the authoritative gate."
+detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state, control, seek, set_volume, list_items, open_folder and play_item need no scope. The framework dispatcher is the authoritative gate."
 
 [[acceptance]]
 name = "bluetooth-avrcp-volume-and-track-follow-the-phone"
@@ -455,7 +479,7 @@ detail = "While a connected phone's stream is playing, a change of the phone's r
 
 [[acceptance]]
 name = "bluetooth-avrcp-control-drives-the-phone"
-detail = "receiver.bluetooth.control with action play, pause, stop, next, previous, fast_forward, rewind or release is sent to the connected phone's media player. fast_forward and rewind seek until another command or release. There is no action that names a position. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present. audio.playback:seek on a live capture stays refused."
+detail = "receiver.bluetooth.control with action play, pause, stop, next, previous, fast_forward, rewind or release is sent to the connected phone's media player. fast_forward and rewind seek until another command or release. None of those actions takes a position: receiver.bluetooth.seek with `{ v: 1, position_ms }` goes to a position, holding fast forward when the position is ahead and rewind when it is behind until the phone reports that position or one past it, and pressing nothing when it is equal. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present. audio.playback:seek on a live capture stays refused."
 
 [[acceptance]]
 name = "bluetooth-enable-does-not-make-the-device-visible"
