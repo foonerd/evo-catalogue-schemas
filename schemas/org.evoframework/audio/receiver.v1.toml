@@ -263,7 +263,7 @@ detail = "The sender's volume is mapped linearly onto the device's global volume
 name = "airplay-leaves-the-dlna-renderer-unchanged"
 detail = "Enabling or disabling the AirPlay receiver MUST NOT change the DLNA renderer's state or sockets, and the reverse."
 
-# ----- Bluetooth sink (further occupant; ADR-0209 / ADR-0210) -----
+# ----- Bluetooth sink -----
 
 [[requests]]
 request_type = "receiver.bluetooth.get_state"
