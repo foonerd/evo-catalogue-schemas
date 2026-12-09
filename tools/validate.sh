@@ -43,4 +43,20 @@ rack="$(basename "$(dirname "$(realpath "$schema_path")")")"
 mkdir -p "$stage/$rack"
 cp "$schema_path" "$stage/$rack/"
 
-"$evo_plugin_tool" catalogue validate-shelf-schema --schemas-path "$stage"
+# The tool names files by the stage path it was given. On a failure the
+# text is printed on stderr with that path replaced by the directory
+# that holds the rack of the named file, so the message names the file
+# in the repository, not a temporary directory. The exit status is the
+# tool's own. A passing run prints the tool's text as it is.
+rack_parent="$(dirname "$(dirname "$(realpath "$schema_path")")")"
+shown_parent="${rack_parent#"$PWD"/}"
+
+if out="$("$evo_plugin_tool" catalogue validate-shelf-schema --schemas-path "$stage" 2>&1)"; then
+    printf '%s\n' "$out"
+else
+    status=$?
+    out="${out//"$stage"/$shown_parent}"
+    out="${out//"$(realpath "$stage")"/$shown_parent}"
+    printf '%s\n' "$out" >&2
+    exit "$status"
+fi
