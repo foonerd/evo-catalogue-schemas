@@ -41,7 +41,7 @@ The PR description must include:
 The reviewer's checklist:
 
 - Schema follows the conventions in `tools/validate.sh`.
-- `evo-plugin-tool catalogue lint` passes.
+- `./tools/lint-all.sh` passes.
 - Acceptance criteria are testable (each criterion describes
   observable behaviour, not implementation detail).
 - Request types and payload shapes are defined precisely.
@@ -106,9 +106,8 @@ tag bumps in the PR itself.
 
 ## Review process
 
-1. Open the PR. CI runs `evo-plugin-tool catalogue lint` plus
-   the per-shape validation pass against every changed file.
-   PR cannot merge until CI passes.
+1. Open the PR. CI runs the TOML parse and `./tools/lint-all.sh`.
+   A PR cannot merge until that job passes.
 2. At least one maintainer reviews. For new shelves and shape
    bumps, two maintainer approvals are recommended.
 3. Maintainer rebases or squashes as appropriate.
