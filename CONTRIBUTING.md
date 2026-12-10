@@ -25,7 +25,7 @@ repository — needs an initial v1 schema. The PR includes:
 
 1. A new file at `schemas/org.evoframework/<rack>/<shelf>.v1.toml`.
 2. A `_rack.toml` for the rack if one does not already exist.
-3. A line in CHANGELOG.md under the next minor version's heading.
+3. A line in CHANGELOG.md under Unreleased.
 4. Optional: a `<shelf>.v1.changes.md` describing the design
    rationale (how the shape was derived, what alternatives
    were considered, why this contract).
@@ -77,8 +77,7 @@ Adding a NEW acceptance criterion to an existing shape is
 non-breaking: acceptance criteria are documentation; they are
 not enforced at admission. Edit the existing
 `<shelf>.v<N>.toml`, append the new `[[acceptance]]` block,
-add a CHANGELOG.md entry under the next patch version's
-heading.
+add a CHANGELOG.md entry under Unreleased.
 
 Removing or modifying existing acceptance criteria is
 breaking: it is a shape bump (case 2 above).
