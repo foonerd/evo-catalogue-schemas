@@ -66,7 +66,7 @@ jobs:
           cargo install \
             --locked \
             --git https://github.com/foonerd/evo-core \
-            --rev 0d66d55fa99f2384e06d2ed98d360c56e49269d5 \
+            --rev 2b935f48e3dcc81ad9963c50b646be6b735c0ac9 \
             evo-plugin-tool
 
       - name: Validate every schema
