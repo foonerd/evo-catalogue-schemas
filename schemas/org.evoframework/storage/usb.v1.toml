@@ -296,9 +296,8 @@ payload_out = "tbd-review"
 # republishes the full envelope.
 
 [[subjects]]
-subject = "storage_usb_drives"
-kind = "singleton"
-addressing = "evo.storage.usb.drives:local"
+addressing = { scheme = "evo.storage.usb.drives", value = "local" }
+subject_type = "storage_usb_drives"
 description = """
 Full USB-drive inventory envelope. Republished on every
 hotplug attach / hotplug detach / mount / umount / rename /
@@ -306,7 +305,6 @@ repair-complete. Payload matches the `list_drives` response
 shape byte-for-byte (single source of truth for consumer
 rendering).
 """
-payload = "tbd-review"
 
 # ---------------------------------------------------------------
 # Acceptance
