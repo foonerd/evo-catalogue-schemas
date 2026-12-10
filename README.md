@@ -66,21 +66,17 @@ CHANGELOG.md tracks the per-version log of changes.
 
 ### Plugin authors
 
-Reference this repository's URL in your plugin's README; pin a
-specific tag in your CI; validate your plugin locally before
+Reference this repository's URL in your plugin's README; pin the
+branch `v0.1.13.3` in your CI; check the schemas locally before
 shipping:
 
 ```sh
-# Clone (or check out a pinned tag) into a known location.
-git clone https://github.com/foonerd/evo-catalogue-schemas /path/to/schemas
-# Or check out a pinned tag matching the framework release you build against:
-# git -C /path/to/schemas checkout <tag>
-
-# Validate your plugin against the schemas (evo-plugin-tool from a recent evo-core release).
-evo-plugin-tool validate-shelf-schema \
-  --schemas-path=/path/to/schemas/schemas \
-  --plugin=path/to/your/plugin.toml
+git clone -b v0.1.13.3 https://github.com/foonerd/evo-catalogue-schemas /tmp/schemas
+evo-plugin-tool catalogue validate-shelf-schema \
+  --schemas-path=/tmp/schemas/schemas/org.evoframework
 ```
+
+The tool checks the schema files.
 
 ### Distribution packagers
 
@@ -102,13 +98,15 @@ default `--schemas-path` cascade:
 3. `/usr/share/evo-catalogue-schemas/` if present
 4. Error with guidance to install a schemas package or pass `--schemas-path`
 
-### evo-core CI
+### evo-core
 
-evo-core's CI references this repository as a git submodule
-pinned to the minimum-compatible version; runs
-`evo-plugin-tool validate-shelf-schema` against the in-tree
-worked-example to verify tool + schema agreement before
-release.
+evo-core keeps an in-tree worked example at
+`dist/catalogue/schemas/example/echo.v1.toml`. The schema check is:
+
+```sh
+evo-plugin-tool catalogue validate-shelf-schema \
+  --schemas-path=dist/catalogue/schemas
+```
 
 ## Repository governance
 
