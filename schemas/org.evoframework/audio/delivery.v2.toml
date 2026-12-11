@@ -321,7 +321,7 @@ detail = "Audio bytes flow exclusively through the OS-native primitive identifie
 name = "delivery-subscribes-options-subject"
 detail = "Plugin declares `capabilities.subscribe_subjects = true` and at load time subscribes to the `audio.options.settings` subject published by `org.evoframework.playback.options`. Operator changes (output_device / mixer_type / exclusive_mode / etc.) drive reactive reconfiguration without admission churn."
 
-# NOTE: payload_in / payload_out for the four request types
+# NOTE: payload_in / payload_out for the five request types
 # are marked `tbd-review` pending plugin-author review of
 # the reference `org.evoframework.delivery.alsa`'s wire
 # contract. The schema's request_type list, capability

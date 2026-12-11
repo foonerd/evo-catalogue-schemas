@@ -1,0 +1,542 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Just a Nerd
+
+# Schema for the `audio.receiver` shelf at shape version 1.
+#
+# Receivers are the device as a network target: another player or phone
+# finds the device and sends audio to it. One plugin per protocol stocks
+# the shelf, each with its own disjoint verb set, under the multi-occupant
+# admission gate (the same arrangement as `networking.shares`). This shape
+# carries the DLNA renderer's verbs, the AirPlay receiver's and the
+# Bluetooth sink's.
+#
+# Reference plugin: `org.evoframework.receiver.dlna` in evo-device-audio.
+# It is the renderer: it advertises over SSDP, serves the device and
+# service descriptions and owns the control and event endpoints. It is
+# orthogonal to `audio.dlna`, the MediaServer client, and shares no state
+# with it.
+#
+# Reference plugin for AirPlay: `org.evoframework.receiver.airplay` in
+# evo-device-audio. It is an AirPlay 2 audio receiver (buffered audio
+# only), advertises over mDNS, and plays what a sender streams to it
+# through the local player. It is orthogonal to `receiver.dlna`.
+#
+# Reference plugin for Bluetooth: `org.evoframework.receiver.bluetooth` in
+# evo-device-audio. It is an A2DP sink built on the platform's Bluetooth
+# stack: it registers a sink endpoint and a pairing agent with the stack,
+# owns a bounded pairing window and the paired-device list, and plays what
+# a connected phone or computer sends through the local player. It is
+# orthogonal to `receiver.dlna` and `receiver.airplay`.
+
+schema_version = 1
+rack = "audio"
+shelf = "receiver"
+shape = 1
+
+description = """
+Audio receiver surface. The DLNA occupant presents the device as a UPnP
+MediaRenderer that controllers (phones, desktop "cast to device") send
+tracks to; what arrives plays through the local player. The renderer is
+disabled by default and holds no socket while disabled. Enabling and
+disabling are operator gestures that gate at `write:network_admin`,
+because an enabled renderer accepts control from any device on the local
+network. The state is published on the `audio_receiver_dlna` subject.
+The AirPlay occupant presents the device as an AirPlay 2 speaker that
+Apple devices send audio to; the audio plays through the local player
+as a queue item that the receiver adds and removes itself. Like the
+DLNA renderer it is disabled by default, holds no socket and no mDNS
+registration while disabled, and enabling or disabling it gates at
+`write:network_admin`. Its state is published on the
+`audio_receiver_airplay` subject.
+The Bluetooth occupant presents the device as a Bluetooth speaker.
+Like the other receivers it is disabled by default and holds no
+registration with the Bluetooth stack while disabled. Enabling it lets
+devices that are already paired connect; it does **not** make the
+device visible or pairable. Only an explicit, bounded pairing window
+does that, and the window closes on its own after at most 300 seconds,
+on the first successful pairing, on request, and on disable. Enabling,
+disabling and every pairing verb gate at `write:network_admin`. Its
+state is published on the `audio_receiver_bluetooth` subject. No pairing
+key is ever part of a reply or a subject payload: the Bluetooth stack
+holds them.
+A source that starts playing is decoded in the sink (SBC) and played
+through the local player as the `bluetooth` capture. A 48 kHz stream is
+converted to 44.1 kHz in the sink. One capture plays at a time, so a
+Bluetooth source and an AirPlay session refuse each other and the sink says
+so. The source's volume and track information are not carried in this
+release.
+"""
+
+# ----- Request types -----
+
+[[requests]]
+request_type = "receiver.dlna.get_state"
+description = """
+Read the renderer's state. Payload is `{ v: 1 }` (an empty payload is
+accepted). Returns `{ v: 1, state: { v: 1, state, reason?, enabled,
+friendly_name, udn, port, last_update_at_ms } }` where `state` is one of
+`disabled`, `starting`, `advertising`, `degraded`; `reason` is present
+only when `degraded` and is a code such as `http_bind_failed` or
+`ssdp_bind_failed`; `enabled` is the operator switch; `udn` is the device
+UUID without its `uuid:` prefix; `port` is the TCP port the description is
+served on, `0` until the first enable. The same envelope is the subject
+payload. No scope required.
+"""
+
+[[requests]]
+request_type = "receiver.dlna.enable"
+description = """
+Turn the renderer on and persist the switch. Payload is `{ v: 1 }`.
+Binds the description server, then the SSDP responder, and announces the
+device. Returns the same shape as `get_state`. A bind failure leaves the
+renderer enabled and `degraded` with a reason code, so a restart retries;
+it is not a verb error. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.dlna.disable"
+description = """
+Turn the renderer off and persist the switch. Payload is `{ v: 1 }`.
+Sends SSDP `byebye`, closes every socket and returns the `disabled`
+state. Idempotent. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.get_state"
+description = """
+Read the AirPlay receiver's state. Payload is `{ v: 1 }` (an empty
+payload is accepted). Returns `{ v: 1, state: { v: 1, state, reason?,
+enabled, friendly_name, port, open, session?, last_update_at_ms } }`
+where `state` is one of `disabled`, `starting`, `advertising`,
+`session`, `degraded`; `reason` is present only when `degraded` and is
+a code such as `avahi_unavailable`, `loopback_unavailable`,
+`port_bind_failed`, `playback_refused`, `capture_busy` or
+`name_unavailable`;
+`enabled` is the operator
+switch; `port` is the TCP control port, `0` until the first enable;
+`open` is `true` when no password is set, so any device on the local
+network may send audio; `session` is present only while `state` is
+`session` and is `{ peer, since_ms }` with `peer` the sender's address.
+`remote` is present only while that sender gave a `DACP-ID` and an
+`Active-Remote` the receiver accepted, and is `{ device, player }`:
+`device` is `{ address }`; `player` is `{ status, track?, position_ms?,
+controllable, browsable }`. `status` is `playing` or `paused`. `track`
+may hold `title`, `artist`, `album`, `duration_ms`. `position_ms` is the
+position at the last change, not the live playhead; the live number is
+the player's `now_playing.elapsed_ms`. `controllable` is true when the
+remote can be called. `browsable` is false on this revision: the play
+queue is not in this schema. No volume field: sender volume still reaches
+the player as before.
+`capture_busy` is the reason after a sender was refused because the player
+was playing another capture (the Bluetooth sink's, say); it is shown for
+about a minute after the last such refusal and is shown again when a
+sender is refused again. `playback_refused` is any other refusal by the
+player.
+The password is never part of this envelope or of the subject payload.
+The same envelope is the subject payload. No scope required.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.enable"
+description = """
+Turn the AirPlay receiver on and persist the switch. Payload is
+`{ v: 1, password?: string }`. When `password` is present it is 1 to 128
+printable characters, is stored in the plugin's credential store and
+becomes the pairing password; when absent, any previously stored
+password is cleared and the receiver is open (`open: true`). A password
+outside that rule is a Permanent refusal and changes nothing. The
+payload is a secret and MUST NOT be logged or echoed. Registers the
+device with the local mDNS daemon, opens the control listener and
+returns the same shape as `get_state`. A bind or registration failure
+leaves the receiver enabled and `degraded` with a reason code, so a
+restart retries; it is not a verb error. Enabling an already-enabled
+receiver with a different `password` replaces the password and ends any
+active session. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.disable"
+description = """
+Turn the AirPlay receiver off and persist the switch. Payload is
+`{ v: 1 }`. Ends any active session (the player's capture item is
+removed first), withdraws the mDNS registration, closes every socket
+and returns the `disabled` state. Idempotent. Gates at
+`write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.control"
+description = """
+Send a transport command to the streaming sender's own player over DACP.
+Payload is `{ v: 1, action }` where `action` is one of `play`, `pause`,
+`stop`, `next`, `previous`. `play` is DACP `playresume`. Anything else is
+a Permanent refusal and the payload is not echoed. The request goes only
+to `_dacp._tcp` named `iTunes_Ctrl_<DACP-ID>` and only when that service
+answers from the same address the sender's stream came from. Returns the
+same shape as `get_state`. Refused as Permanent when the receiver is not
+in a session or the sender gave no remote identity. Refused as Transient
+when the service cannot be reached. A wrong host is a refusal and nothing
+is sent. No scope is required, as for Bluetooth `control`.
+"""
+
+[[requests]]
+request_type = "receiver.airplay.seek"
+description = """
+Seek the streaming sender's player to an absolute position. Payload is
+`{ v: 1, position_ms }`, sent as DACP `dacp.playingtime`. A position past
+a known track length is a Permanent refusal. The same address rule as
+`control` applies. No scope is required, as for `control`. The player's
+own `seek` on a live capture stays refused.
+"""
+
+# ----- Acceptance rows -----
+
+[[acceptance]]
+name = "receiver-default-disabled"
+detail = "A device that has never been told otherwise MUST come up with the DLNA renderer disabled and no socket open. Enabling is an operator gesture."
+
+[[acceptance]]
+name = "receiver-gestures-gate-at-write-network-admin"
+detail = "receiver.dlna.enable and receiver.dlna.disable declare `write:network_admin` in the plugin manifest. get_state needs no scope. The framework dispatcher is the authoritative gate; the plugin never re-checks the principal."
+
+[[acceptance]]
+name = "receiver-advertises-a-media-renderer"
+detail = "While enabled, the device description is served over HTTP and declares deviceType `urn:schemas-upnp-org:device:MediaRenderer:1` with the AVTransport, RenderingControl and ConnectionManager services, and the device answers SSDP searches for them. It declares no ContentDirectory service."
+
+[[acceptance]]
+name = "receiver-holds-no-socket-while-disabled"
+detail = "After disable, and before the first enable, the plugin holds no UDP or TCP listener."
+
+[[acceptance]]
+name = "receiver-answers-lan-peers-only"
+detail = "The renderer accepts HTTP connections and answers SSDP datagrams only from local-network peers (RFC 1918, loopback, link-local, unique-local). Other peers are dropped without a reply."
+
+[[acceptance]]
+name = "receiver-leaves-the-dlna-client-unchanged"
+detail = "Enabling the renderer MUST NOT change the `audio.dlna` client's discovered-server set and MUST NOT stop its passive SSDP listener from binding."
+
+[[acceptance]]
+name = "airplay-default-disabled"
+detail = "A device that has never been told otherwise MUST come up with the AirPlay receiver disabled, with no socket open and no mDNS registration. Enabling is an operator gesture."
+
+[[acceptance]]
+name = "airplay-gestures-gate-at-write-network-admin"
+detail = "receiver.airplay.enable and receiver.airplay.disable declare `write:network_admin` in the plugin manifest. get_state, control and seek need no scope. The framework dispatcher is the authoritative gate; the plugin never re-checks the principal."
+
+[[acceptance]]
+name = "airplay-advertises-both-service-types"
+detail = "While enabled and not degraded, the device is registered as `_airplay._tcp` and `_raop._tcp` with the same instance name and control port, and the registration carries the password-required flag exactly when a password is set. After disable, and before the first enable, neither service is registered."
+
+[[acceptance]]
+name = "airplay-remote-control-is-the-senders-address-only"
+detail = "The receiver declares outbound_network. The only outbound TCP is DACP to the streaming sender, and only when the resolved iTunes_Ctrl service address is the sender's stream address. No other host is contacted. A sender with no DACP-ID or Active-Remote is not controllable; the stream still plays."
+
+[[acceptance]]
+name = "airplay-holds-no-socket-while-disabled"
+detail = "After disable, and before the first enable, the plugin holds no TCP or UDP listener and no open playback substream."
+
+[[acceptance]]
+name = "airplay-answers-lan-peers-only"
+detail = "The receiver accepts connections only from local-network peers (RFC 1918, loopback, link-local, unique-local). Other peers are dropped without a reply."
+
+[[acceptance]]
+name = "airplay-serves-one-session"
+detail = "While a session is active a second sender is refused at SETUP and the active session is undisturbed. A session that cannot obtain the player is refused rather than accepted and silenced."
+
+[[acceptance]]
+name = "airplay-password-stays-in-the-credential-store"
+detail = "The pairing password appears in no state envelope, subject payload, get_state reply, log line or error text. A sender presenting a wrong password is refused at pairing."
+
+[[acceptance]]
+name = "airplay-ends-its-player-item-with-the-session"
+detail = "When a session ends for any reason (sender teardown, connection loss, disable, plugin stop) the plugin asks the player to end the capture before it reports the session over, so no capture item is left playing silence."
+
+[[acceptance]]
+name = "airplay-leaves-the-queue-as-found"
+detail = "A session adds one item to the end of the queue and removes it at the end. The other queue items and their order are unchanged. The interrupted song is not resumed: after the session the player may be stopped. Authority 2026-11-27: 'current position unchanged' does not mean re-select or resume the prior song (MPD cannot re-select without playing)."
+
+[[acceptance]]
+name = "airplay-sender-volume-is-the-device-volume"
+detail = "The sender's volume is mapped linearly onto the device's global volume through the player's set_volume and set_mute verbs (AirPlay 0 dB is full, about -30 dB is zero, -144 dB is mute). The plugin keeps no second volume."
+
+[[acceptance]]
+name = "airplay-leaves-the-dlna-renderer-unchanged"
+detail = "Enabling or disabling the AirPlay receiver MUST NOT change the DLNA renderer's state or sockets, and the reverse."
+
+# ----- Bluetooth sink -----
+
+[[requests]]
+request_type = "receiver.bluetooth.get_state"
+description = """
+Read the Bluetooth sink's state. Payload is `{ v: 1 }` (an empty payload
+is accepted). Returns `{ v: 1, state: { v: 1, state, reason?, enabled,
+friendly_name, adapter, pairing?, devices, remote?, last_update_at_ms } }`
+where `state` is one of `disabled`, `starting`, `ready`, `pairing`,
+`connected`, `streaming`, `degraded`;
+`reason` is present only when `degraded` and is one of
+`bluetooth_unavailable` (the stack is not running or cannot be reached),
+`no_adapter`, `adapter_blocked` (the radio is blocked; the plugin never
+unblocks it) or `endpoint_refused`; `enabled` is the operator switch;
+`friendly_name` is the name a phone shows; `adapter` is `{ present,
+powered, address? }` and describes the radio only while the sink is
+enabled; `pairing` is `{ until_ms }` and is present only while a pairing
+window is open; `devices` is a list of `{ address, name, paired,
+connected }` for the devices the stack knows and is empty while the sink
+is disabled or degraded. `pairing` takes precedence over `connected` as
+the `state` word while a window is open; both facts are in the envelope.
+`streaming` is the state while the sink is playing a source's audio; it
+follows `pairing` in precedence and outranks `connected`. The envelope
+then carries `streaming: { device: { address, name }, since_ms }`. When a
+source wants to stream and is not taken, the envelope carries `blocked`,
+one of `capture_busy` (another capture, such as AirPlay, is playing),
+`playback_refused` (the player did not take the capture or did not answer),
+`loopback_unavailable` (the reserved Loopback substream is missing or held),
+`transport_refused` (the stack would not hand over the stream) or
+`unsupported_rate` (the source streams at a rate other than 44.1 or 48 kHz);
+the sink asks again now and then and plays the source when it can. `blocked`
+is absent when nothing is being refused. `remote` is present only while a
+connected device says something of its own controls, and is
+`{ device, volume_percent?, player? }`: `device` is `{ address, name }`;
+`volume_percent` is the volume the device set, an integer 0 to 100, present
+once the device has set one; `player` is the device's media player as the
+Bluetooth stack reports it, `{ status, track?, position_ms?, browsable }`,
+absent when the device has none. `browsable` is a boolean, always present
+with `player`: `true` when the phone lets its player be browsed (the stack's
+`Browsable`), `false` when it does not say. `position_ms` is the position at
+the phone's last report, not a live playhead; the live number while a
+Bluetooth capture is current is the player's `now_playing.elapsed_ms`.
+`status` is one of `playing`, `paused`, `stopped`,
+`seeking_forward`, `seeking_back`, `error`. `track` is present only when the
+device names something and may hold any of `title`, `artist`, `album` (text),
+`duration_ms`, `track_number`, `track_count` (integers); a field the device
+did not send is absent. While the sink is playing a device's stream the same
+`title`, `artist` and `album` are what the player shows for the capture, and
+a change of `volume_percent` sets the player's volume to the same number (the
+volume a stream starts with is not applied; only changes after it are).
+`remote` is absent while the sink is disabled or degraded. No artwork is
+carried. Neither field carries a pairing key. No pairing key is part of the
+envelope. The same envelope is the subject payload. No scope required.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.enable"
+description = """
+Turn the Bluetooth sink on and persist the switch. Payload is `{ v: 1 }`.
+Powers the radio if it was off, makes sure the adapter is neither
+discoverable nor pairable (a window left open by an earlier run or by
+anything else is closed), registers the sink endpoint with the
+stack (and no pairing agent: see `start_pairing`), and returns the same shape as `get_state`. A
+missing stack, a missing or blocked adapter, or a refused registration
+leaves the sink enabled and `degraded` with a reason code and retried; it
+is not a verb error. Enabling an already-enabled sink changes nothing.
+Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.disable"
+description = """
+Turn the Bluetooth sink off and persist the switch. Payload is `{ v: 1 }`.
+Closes any pairing window, withdraws the endpoint, and puts the
+radio back to the power state it had when the sink was enabled. Paired
+devices are not forgotten. Returns the `disabled` state. Idempotent.
+Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.start_pairing"
+description = """
+Open the pairing window. Payload is `{ v: 1, seconds?: u32 }`;
+`seconds` is 1 to 300 and defaults to 120, anything else is a Permanent
+refusal and changes nothing. Makes the adapter discoverable and
+pairable until the window closes. The pairing agent is registered for
+the window and for nothing else, because the Bluetooth stack makes the
+adapter pairable whenever a default agent exists. The window closes after `seconds`, on the first successful
+pairing, on `stop_pairing`, and on `disable`. Opening a window that is
+already open restarts it. Refused as Permanent when the sink is not
+running (disabled or degraded). Returns the same shape as `get_state`
+with `state: "pairing"` and `pairing.until_ms`. Pairing is by Just Works
+and has no protection against a nearby device that pairs first while the
+window is open; keep it short. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.stop_pairing"
+description = """
+Close the pairing window now. Payload is `{ v: 1 }`. The adapter stops
+being discoverable and pairable and the pairing agent is withdrawn from
+this moment. Idempotent. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.forget_device"
+description = """
+Forget a paired device: disconnect it and drop its pairing. Payload is
+`{ v: 1, address: string }` where `address` is a Bluetooth device address
+(six hex pairs separated by colons) of a device the stack knows; anything
+else is a Permanent refusal and the payload is not echoed. Refused as
+Permanent when the sink is not running. Returns the same shape as
+`get_state`. Gates at `write:network_admin`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.control"
+description = """
+Send a command to the connected device's media player. Payload is
+`{ v: 1, action }` where `action` is one of `play`, `pause`, `stop`,
+`next`, `previous`, `fast_forward`, `rewind`, `release`. `fast_forward` and
+`rewind` start the phone seeking and it goes on until another command or
+`release` ends it. None of these actions takes a position; to go to a
+position, send `receiver.bluetooth.seek`. Anything else is a Permanent
+refusal and the payload is not echoed. The command goes to the device's
+player as the Bluetooth stack exposes it; what the device does with it is
+the device's. Returns the same shape as `get_state`; the answer is the
+state when the command was sent, so the device's own answer (a changed
+`status`, a new `track`) arrives on the subject. Refused as Permanent when the sink is not running
+or no connected device has a player. Refused as Transient (retry) when the
+device or the stack does not take the command. No scope is required, as
+for the player's own transport verbs.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.seek"
+description = """
+Take the connected device's player to a position in the track. Payload is
+`{ v: 1, position_ms }`, a whole number of milliseconds from the start of
+the track. The sink compares it with the position the device reports. A
+position ahead of it holds fast forward, a position behind it holds
+rewind, and the hold ends when the device reports the position asked for
+or one past it; a seek that is still short of it after a limit of time
+also ends. An equal position presses nothing. A new seek, turning the
+receiver off, and the device or its player going away each end a hold in
+progress. The hold is the device's own fast forward or rewind, so the
+device may land past the position asked for by as much as one of its own
+position steps. Returns the same shape as `get_state`; the answer is the
+state when the hold began, and the device's own position arrives on the
+subject. Refused
+as Permanent when the sink is not running, no connected device has a
+player, the device does not report where it is in the track, the position
+is past the end of the track, or `position_ms` is not a whole number from
+0 to 4294967295; the payload is not echoed. Refused as Transient (retry)
+when the device or the stack does not take the key. No scope is required,
+as for `control`. `control` does not take a position.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.set_volume"
+description = """
+Send the player's volume to the phone. Payload is `{ v: 1, percent }`,
+an integer 0 to 100. The stack writes the transport's volume (0 to 127)
+and the phone moves its slider. Returns the same shape as `get_state`.
+Refused as Permanent when the sink is not running, no connected device
+has a volume, or `percent` is not 0 to 100. Refused as Transient when the
+phone or the stack does not take it. What the stack reports back from
+this write is not taken for the phone moving its own slider, so the
+player's volume is not set a second time. No scope is required, as for
+`control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.list_items"
+description = """
+List the folder the connected phone's player is open at. Payload is
+`{ v: 1 }`. Returns `{ v: 1, folder?, items: [{ path, name, type, playable }] }`;
+`type` is `folder`, `audio` or `video`; at most 200 entries; `path` is a
+handle to pass back. A phone that does not let its player be browsed, or
+no connected phone, gives `items: []`. Refused as Transient when the stack
+cannot list. No scope is required, as for `control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.open_folder"
+description = """
+Open a folder a listing gave and answer its listing (the same shape as
+`list_items`). Payload is `{ v: 1, path }`. Only a `path` handed out by a
+listing, and only a `folder`, is opened: anything else is a Permanent
+refusal. Refused as Transient when the stack cannot list. No scope is
+required, as for `control`.
+"""
+
+[[requests]]
+request_type = "receiver.bluetooth.play_item"
+description = """
+Play an item a listing gave on the phone. Payload is `{ v: 1, path }`.
+Only a `playable` entry a listing handed out is played. Returns the same
+shape as `get_state`. Anything else is a Permanent refusal. No scope is
+required, as for `control`.
+"""
+
+[[acceptance]]
+name = "bluetooth-default-disabled"
+detail = "A device that has never been told otherwise MUST come up with the Bluetooth sink disabled: nothing registered with the Bluetooth stack, and the adapter neither discoverable nor pairable. Enabling is an operator gesture."
+
+[[acceptance]]
+name = "bluetooth-gestures-gate-at-write-network-admin"
+detail = "receiver.bluetooth.enable, disable, start_pairing, stop_pairing and forget_device declare `write:network_admin` in the plugin manifest. get_state, control, seek, set_volume, list_items, open_folder and play_item need no scope. The framework dispatcher is the authoritative gate."
+
+[[acceptance]]
+name = "bluetooth-avrcp-volume-and-track-follow-the-phone"
+detail = "While a connected phone's stream is playing, a change of the phone's reported volume (not the volume at stream start) sets the player's volume to the same 0–100 percent, and the phone's title, artist and album become the capture's tags. Cover art is not carried on this schema revision."
+
+[[acceptance]]
+name = "bluetooth-avrcp-control-drives-the-phone"
+detail = "receiver.bluetooth.control with action play, pause, stop, next, previous, fast_forward, rewind or release is sent to the connected phone's media player. fast_forward and rewind seek until another command or release. None of those actions takes a position: receiver.bluetooth.seek with `{ v: 1, position_ms }` goes to a position, holding fast forward when the position is ahead and rewind when it is behind until the phone reports that position or one past it, and pressing nothing when it is equal. The playback queue's own transport verbs are not required to route to the phone; the glass binds to control while remote.player is present. audio.playback:seek on a live capture stays refused."
+
+[[acceptance]]
+name = "bluetooth-enable-does-not-make-the-device-visible"
+detail = "Enabling the sink MUST NOT make the adapter discoverable or pairable. It lets already-paired devices connect and nothing more. A window left open before the plugin started is closed when it starts."
+
+[[acceptance]]
+name = "bluetooth-pairing-is-a-bounded-window"
+detail = "The adapter is discoverable and pairable only inside a window opened by start_pairing, of at most 300 seconds. The window closes on timeout, on the first successful pairing, on stop_pairing and on disable. The host stack's own discoverable and pairable timeouts are set to the window's length plus a few seconds, as a backstop for a plugin that dies mid-window (the plugin's own close always comes first, because when the stack's timer closes the adapter instead, the stack reports it closed while the controller can stay visible over the air). The stack's original timeouts are put back when the window closes or, after a crash, at the next start, and a start that follows a window that died clears any stale visibility with a real change of state."
+
+[[acceptance]]
+name = "bluetooth-has-no-pairing-agent-outside-a-window"
+detail = "The pairing agent is registered for the length of a pairing window and withdrawn when it closes. The host stack makes the adapter pairable whenever a default agent is registered, so an agent present outside a window would leave the device open to pairing without any prompt. While the sink is enabled the plugin closes the adapter again if anything else opens it outside a window."
+
+[[acceptance]]
+name = "bluetooth-authorises-audio-services-of-paired-devices-only"
+detail = "While the pairing agent is registered it authorises a service request only for an audio profile (A2DP and the audio/video remote control profiles) and only for a device that is paired or is pairing. A device paired inside the window is marked trusted, so the stack authorises its audio profiles later with no agent present."
+
+[[acceptance]]
+name = "bluetooth-keeps-no-pairing-key"
+detail = "No pairing key appears in any state envelope, subject payload, get_state reply, log line or error text, and none is stored by the plugin. The host stack holds them. forget_device removes a pairing through the stack."
+
+[[acceptance]]
+name = "bluetooth-says-why-it-is-degraded"
+detail = "A missing Bluetooth stack, a missing adapter, a blocked radio and a refused registration each leave the sink enabled and degraded with a distinct reason code and a retry. A blocked radio is never unblocked by the plugin. A degraded sink holds no registration and leaves the adapter closed."
+
+[[acceptance]]
+name = "bluetooth-leaves-the-radio-as-found"
+detail = "If the radio was off when the sink was enabled the plugin powers it on, and puts it back off when the sink is disabled; if it was on it is left on."
+
+[[acceptance]]
+name = "bluetooth-leaves-the-other-receivers-unchanged"
+detail = "Enabling or disabling the Bluetooth sink MUST NOT change the DLNA renderer's or the AirPlay receiver's state or sockets, and the reverse."
+
+[[acceptance]]
+name = "bluetooth-takes-audio-only-when-it-can-be-played"
+detail = "The sink acquires a source's stream only after everything that can refuse has agreed: the reserved Loopback substream opens and the player takes the capture. A refused source is left unacquired and shown as blocked with a reason code; nothing is queued by a refused attempt."
+
+[[acceptance]]
+name = "bluetooth-stream-end-gives-everything-back"
+detail = "When a stream ends (the source stops or disconnects, the operator stops the capture, the sink is disabled, the Bluetooth stack goes away, the player stops answering, or the device fails) the stream is released to the stack before the capture is taken out of the player, the Loopback substream is closed, and the queue is as it was before the stream began. When the source simply stops, what the sink holds (at most a few tenths of a second) plays out first."
+
+[[acceptance]]
+name = "bluetooth-audio-is-never-resampled-from-the-wrong-rate"
+detail = "A source at 44.1 kHz is played as sent. A source at 48 kHz is converted to 44.1 kHz with a fixed-ratio filter. A source at any other rate is refused with `unsupported_rate` and nothing is played."
+
+[[acceptance]]
+name = "bluetooth-bounds-its-delay"
+detail = "The sink gathers about a fifth of a second before it starts and holds no more than half a second: if the source runs ahead of the output clock (or sends a backlog) the oldest audio is dropped in short steps, and a dry spell is one clean gap of quiet that ends when a fifth of a second has gathered again, not a stutter. A packet that never arrives is replaced by the same length of quiet, so the stream keeps its length. A source that begins its packet numbering again is followed after a few packets."
+
+[[acceptance]]
+name = "bluetooth-operator-stop-is-held-against-the-source"
+detail = "When the operator stops the capture in the player, the sink ends the stream, gives the stream back to the stack and does not show a fault. A source that is still sending and asks to start again within a few seconds is not taken, and stays held until it has stopped asking, has disconnected, or starts again after that grace (a new play). This is a hold, not a pause: the sink cannot tell the source to stop, so a source that keeps sending is played again once it has cycled its stream (about twenty to thirty seconds with the lab source)."
+
+[[acceptance]]
+name = "bluetooth-refused-source-is-asked-about-again"
+detail = "A source that wants to stream and is refused (another capture is playing, the player or the Loopback substream is unavailable) is left unacquired and shown as blocked, and is asked about again every few seconds while it keeps asking. It is played as soon as it can be; a source that has stopped asking is not played."
+
+[[acceptance]]
+name = "bluetooth-and-airplay-refuse-each-other"
+detail = "With one of the Bluetooth sink and the AirPlay receiver playing, the other is refused its capture by the player (capture_busy) and nothing of the one playing is disturbed. The refused Bluetooth sink says so (blocked: capture_busy). The refused AirPlay receiver is `degraded` with reason `capture_busy`."

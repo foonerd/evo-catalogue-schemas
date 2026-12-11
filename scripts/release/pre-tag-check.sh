@@ -50,11 +50,16 @@ log_ok "every schema parses"
 # Gate 2: validate via evo-plugin-tool (when available)
 # -------------------------------------------------------------
 
-log_step "Gate 2/4: evo-plugin-tool validate-shelf-schema (when available)"
-if command -v evo-plugin-tool >/dev/null 2>&1; then
+log_step "Gate 2/4: tools/validate.sh on every schema (when evo-plugin-tool is available)"
+# tools/validate.sh checks one schema file at a time and takes the
+# tool from $EVO_PLUGIN_TOOL, else from PATH; the gate looks for the
+# same tool.
+if command -v "${EVO_PLUGIN_TOOL:-evo-plugin-tool}" >/dev/null 2>&1; then
     ok=1
     while IFS= read -r schema; do
-        if ! evo-plugin-tool catalogue validate-shelf-schema "${schema}" >/dev/null 2>&1; then
+        # A passing schema's output is dropped; a failing one's is shown.
+        if ! out="$("${REPO_ROOT}/tools/validate.sh" "${schema}" 2>&1)"; then
+            printf '%s\n' "${out}" >&2
             log_fail "schema failed validation: ${schema}"
             ok=0
         fi

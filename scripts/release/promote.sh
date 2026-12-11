@@ -112,15 +112,24 @@ openssl pkeyutl -sign -inkey "${SIGNING_KEY}" -rawin -in "${BUNDLE_PATH}" -out "
 
 if (( NO_PUSH == 0 )); then
     log "pushing tag ${TAG}"
-    git push origin "refs/tags/${TAG}"
+    # The branch and the tag share this name, and a remint replaces
+    # the tag object. A fully qualified refspec with --force is the
+    # update that succeeds in both cases.
+    git push --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
 
     log "creating GitHub release"
     if command -v gh >/dev/null 2>&1; then
-        gh release create "${TAG}" \
-            "${BUNDLE_PATH}" \
-            "${SIG_PATH}" \
-            --title "${TAG}" \
-            --notes "Release ${TAG} of evo-catalogue-schemas. Bundle SHA-256: ${BUNDLE_SHA256}."
+        if gh release view "${TAG}" >/dev/null 2>&1; then
+            # cut(V) remint / resume: release already from a prior
+            # attempt. Advance the channel pointer below; do not fail.
+            log "GitHub release ${TAG} already exists; leaving assets, advancing channel"
+        else
+            gh release create "${TAG}" \
+                "${BUNDLE_PATH}" \
+                "${SIG_PATH}" \
+                --title "${TAG}" \
+                --notes "Release ${TAG} of evo-catalogue-schemas. Bundle SHA-256: ${BUNDLE_SHA256}."
+        fi
     else
         log "gh CLI not available; upload manually"
     fi

@@ -25,7 +25,7 @@ repository — needs an initial v1 schema. The PR includes:
 
 1. A new file at `schemas/org.evoframework/<rack>/<shelf>.v1.toml`.
 2. A `_rack.toml` for the rack if one does not already exist.
-3. A line in CHANGELOG.md under the next minor version's heading.
+3. A line in CHANGELOG.md under Unreleased.
 4. Optional: a `<shelf>.v1.changes.md` describing the design
    rationale (how the shape was derived, what alternatives
    were considered, why this contract).
@@ -41,7 +41,7 @@ The PR description must include:
 The reviewer's checklist:
 
 - Schema follows the conventions in `tools/validate.sh`.
-- `evo-plugin-tool catalogue lint` passes.
+- `./tools/lint-all.sh` passes.
 - Acceptance criteria are testable (each criterion describes
   observable behaviour, not implementation detail).
 - Request types and payload shapes are defined precisely.
@@ -77,8 +77,7 @@ Adding a NEW acceptance criterion to an existing shape is
 non-breaking: acceptance criteria are documentation; they are
 not enforced at admission. Edit the existing
 `<shelf>.v<N>.toml`, append the new `[[acceptance]]` block,
-add a CHANGELOG.md entry under the next patch version's
-heading.
+add a CHANGELOG.md entry under Unreleased.
 
 Removing or modifying existing acceptance criteria is
 breaking: it is a shape bump (case 2 above).
@@ -106,9 +105,8 @@ tag bumps in the PR itself.
 
 ## Review process
 
-1. Open the PR. CI runs `evo-plugin-tool catalogue lint` plus
-   the per-shape validation pass against every changed file.
-   PR cannot merge until CI passes.
+1. Open the PR. CI runs the TOML parse and `./tools/lint-all.sh`.
+   A PR cannot merge until that job passes.
 2. At least one maintainer reviews. For new shelves and shape
    bumps, two maintainer approvals are recommended.
 3. Maintainer rebases or squashes as appropriate.
