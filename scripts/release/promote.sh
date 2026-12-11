@@ -112,7 +112,10 @@ openssl pkeyutl -sign -inkey "${SIGNING_KEY}" -rawin -in "${BUNDLE_PATH}" -out "
 
 if (( NO_PUSH == 0 )); then
     log "pushing tag ${TAG}"
-    git push origin "refs/tags/${TAG}"
+    # The branch and the tag share this name, and a remint replaces
+    # the tag object. A fully qualified refspec with --force is the
+    # update that succeeds in both cases.
+    git push --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
 
     log "creating GitHub release"
     if command -v gh >/dev/null 2>&1; then
