@@ -66,12 +66,13 @@ CHANGELOG.md tracks the per-version log of changes.
 
 ### Plugin authors
 
-Reference this repository's URL in your plugin's README; pin the
-branch `v0.1.13.3` in your CI; check the schemas locally before
+Reference this repository's URL in your plugin's README; pin a
+release tag in your CI; check the schemas locally before
 shipping:
 
 ```sh
-git clone -b v0.1.13.3 https://github.com/foonerd/evo-catalogue-schemas /tmp/schemas
+git clone https://github.com/foonerd/evo-catalogue-schemas /tmp/schemas
+git -C /tmp/schemas checkout <release-tag>
 evo-plugin-tool catalogue validate-shelf-schema \
   --schemas-path=/tmp/schemas/schemas/org.evoframework
 ```
