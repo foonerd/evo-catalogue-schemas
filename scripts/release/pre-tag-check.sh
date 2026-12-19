@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 #
-# pre-tag-check.sh — evo-catalogue-schemas release pre-tag chain.
+# pre-tag-check.sh — the checks a release of the catalogue schemas
+# must pass before its tag is made.
 #
-# Schemas repo is data-only (TOML shelf schemas); the gate set
-# reflects that: parse + validate every schema; ensure no leak
-# patterns in commit history; ensure LICENSE + README + CHANGELOG
-# match expected shape.
+# The repository is data only (TOML shelf schemas), and the checks
+# reflect that: every schema parses and validates and carries its
+# licence header; the repository documents are present; the tree
+# carries no text that must not be published; and the release tools
+# themselves pass their tests.
+#
+# The leak check reads the private identifier list
+# (EVO_PRIVATE_IDENTIFIER_LIST, see scripts/preflight/private-identifiers.sh)
+# and fails without it.
 
 set -euo pipefail
 
@@ -20,7 +26,7 @@ log_fail() { printf '[pre-tag] FAIL: %s\n' "$*" >&2; }
 # Gate 1: parse every TOML file (structural)
 # -------------------------------------------------------------
 
-log_step "Gate 1/4: parse every schema TOML"
+log_step "Gate 1/7: parse every schema TOML"
 if ! python3 - <<'PY'
 import glob, sys
 try:
@@ -50,7 +56,7 @@ log_ok "every schema parses"
 # Gate 2: validate via evo-plugin-tool (when available)
 # -------------------------------------------------------------
 
-log_step "Gate 2/4: tools/validate.sh on every schema (when evo-plugin-tool is available)"
+log_step "Gate 2/7: tools/validate.sh on every schema (when evo-plugin-tool is available)"
 # tools/validate.sh checks one schema file at a time and takes the
 # tool from $EVO_PLUGIN_TOOL, else from PATH; the gate looks for the
 # same tool.
@@ -76,7 +82,7 @@ fi
 # Gate 3: SPDX header check
 # -------------------------------------------------------------
 
-log_step "Gate 3/4: SPDX headers on every schema TOML"
+log_step "Gate 3/7: SPDX headers on every schema TOML"
 missing=0
 while IFS= read -r schema; do
     # First 5 lines must contain SPDX-License-Identifier.
@@ -94,7 +100,7 @@ log_ok "all schemas carry SPDX header"
 # Gate 4: repo metadata present + non-empty
 # -------------------------------------------------------------
 
-log_step "Gate 4/4: LICENSE + README + CHANGELOG present"
+log_step "Gate 4/7: LICENSE + README + CHANGELOG present"
 for meta in LICENSE README.md CHANGELOG.md; do
     if [[ ! -s "${meta}" ]]; then
         log_fail "${meta} missing or empty"
@@ -103,17 +109,52 @@ for meta in LICENSE README.md CHANGELOG.md; do
 done
 log_ok "metadata present"
 
+# -------------------------------------------------------------
+# Gate 5: the leak check can report what it looks for
+# -------------------------------------------------------------
+
+log_step "Gate 5/7: self-test of the leak check"
+if ! bash scripts/preflight/check-public-leaks-positive.sh; then
+    log_fail "the leak check's self-test failed"
+    exit 1
+fi
+log_ok "every class of the leak check is proved"
+
+# -------------------------------------------------------------
+# Gate 6: no text that must not be published
+# -------------------------------------------------------------
+
+log_step "Gate 6/7: leak check on this tree"
+if ! bash scripts/preflight/check-public-leaks.sh; then
+    log_fail "the leak check found text that must not be published"
+    exit 1
+fi
+log_ok "leak check clean"
+
+# -------------------------------------------------------------
+# Gate 7: the release tools pass their own tests
+# -------------------------------------------------------------
+
+log_step "Gate 7/7: tests of the release tools"
+for release_test in test-check-release-commits.sh test-promote.sh; do
+    if ! out="$(bash "scripts/release/${release_test}" 2>&1)"; then
+        printf '%s\n' "${out}" >&2
+        log_fail "${release_test} failed"
+        exit 1
+    fi
+    printf '[pre-tag]   %s: %s\n' "${release_test}" "$(printf '%s\n' "${out}" | tail -n 1)" >&2
+done
+log_ok "release tools pass their tests"
+
 cat >&2 <<'BANNER'
 
-[pre-tag] All four gates clean. Ready for tag mint.
+[pre-tag] All seven gates clean. Ready for the tag.
 
-Next step: mint the tag with the agreed format
-  v<MAJOR>.<MINOR>.<PATCH>[.<CLOSURE>][-<PRERELEASE>]
-The tag-format regex enforced at publish:
+The tag format:
+  v<MAJOR>.<MINOR>.<PATCH>[.<POINT>][-<PRERELEASE>]
   ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$
 
-After tagging, run scripts/release/promote.sh to drive the
-private -> public promote (this repo is currently authored
-directly on public foonerd/evo-catalogue-schemas; promote.sh
-is the tag + release + channel-pointer publish flow).
+After the tag is made, scripts/release/promote.sh publishes it:
+one commit and the tag on the public repository, the signed
+bundle as a GitHub release, and the channel pointer.
 BANNER
